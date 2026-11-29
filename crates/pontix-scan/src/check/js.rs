@@ -1,6 +1,7 @@
 //! The module's web client code against the web client of each version:
-//! what its ES modules import, what its `patch()` calls override, and what
-//! its static templates inherit.
+//! what its ES modules import, what its `patch()` calls override, what
+//! its static templates inherit, and the models, methods and fields its
+//! ORM calls name.
 //!
 //! Only what the source version has is checked: an import, a member or an
 //! XPath that already found nothing there is not the upgrade's doing, and
@@ -81,6 +82,10 @@ impl Checker<'_, '_, '_, '_> {
             }
             for patch in &file.patches {
                 self.patched(&file, patch);
+            }
+            // What it asks the server for is checked as Python code is.
+            for found in &file.orm_refs {
+                self.code_ref(None, found, false);
             }
         }
         let templates = versions

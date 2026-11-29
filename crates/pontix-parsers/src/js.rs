@@ -9,8 +9,9 @@ use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, AssignmentTarget, Class, ClassElement, Declaration, ExportDefaultDeclarationKind,
-    Expression, MethodDefinitionKind, ObjectPropertyKind, Program, Statement,
+    Argument, ArrayExpressionElement, AssignmentTarget, CallExpression, Class, ClassElement,
+    Declaration, ExportDefaultDeclarationKind, Expression, MethodDefinitionKind, ObjectExpression,
+    ObjectPropertyKind, Program, Statement,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -18,7 +19,10 @@ use oxc_span::{SourceType, Span};
 use oxc_syntax::module_record::{
     ExportExportName, ExportImportName, ExportLocalName, ImportImportName,
 };
-use pontix_core::{Imported, JsClass, JsExports, JsFile, JsImport, JsPatch, Location};
+use pontix_core::{
+    CodeRef, CodeRoot, CodeUse, Imported, JsClass, JsExports, JsFile, JsImport, JsPatch, Location,
+    ModelName,
+};
 use ruff_text_size::TextSize;
 
 use crate::source::SourceFile;
@@ -110,13 +114,248 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
     let Reader {
         classes, patches, ..
     } = reader;
+    let mut orm = Orm {
+        at: &at,
+        found: Vec::new(),
+    };
+    orm.visit_program(&parsed.program);
     JsFile {
         imports,
         exports,
         classes,
         patches,
+        orm_refs: orm.found,
         parsed: true,
     }
+}
+
+/// Calls to the ORM service: `this.orm.call(...)`, `orm.searchRead(...)`,
+/// `this.env.services.orm.write(...)`, `orm.silent.call(...)`, and the
+/// point of sale's `this.pos.data.call(...)`. Only literals are read: the
+/// model name always, and the method, fields and domain when written out.
+struct Orm<'r> {
+    at: &'r dyn Fn(Span) -> Location,
+    found: Vec<CodeRef>,
+}
+
+impl<'a> Visit<'a> for Orm<'_> {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        self.call(call);
+        walk::walk_call_expression(self, call);
+    }
+}
+
+impl Orm<'_> {
+    fn call(&mut self, call: &CallExpression<'_>) {
+        let Expression::StaticMemberExpression(callee) = &call.callee else {
+            return;
+        };
+        if !is_orm(&callee.object) {
+            return;
+        }
+        let method = callee.property.name.as_str();
+        let args: Vec<Option<&Expression>> =
+            call.arguments.iter().map(Argument::as_expression).collect();
+        let arg = |index: usize| args.get(index).copied().flatten();
+        let Some((model, model_span)) = arg(0).and_then(string) else {
+            return;
+        };
+        let model = ModelName::new(&model);
+        let mut emit = |path: Vec<String>, how: CodeUse, span: Span| {
+            self.found.push(CodeRef {
+                root: CodeRoot::Model(model.clone()),
+                path,
+                how,
+                location: (self.at)(span),
+            });
+        };
+        match method {
+            "call" => {
+                emit(Vec::new(), CodeUse::OrmCall, model_span);
+                if let Some((name, span)) = arg(1).and_then(string) {
+                    emit(vec![name], CodeUse::OrmCall, span);
+                }
+            }
+            "searchRead" | "search" | "searchCount" | "read" | "write" | "create" | "unlink"
+            | "webSearchRead" | "webRead" | "readGroup" | "webReadGroup" | "formattedReadGroup"
+            | "nameCreate" => {
+                emit(Vec::new(), CodeUse::OrmCall, model_span);
+                let domain = match method {
+                    "searchRead" | "search" | "searchCount" | "webSearchRead" | "readGroup"
+                    | "webReadGroup" | "formattedReadGroup" => arg(1),
+                    _ => None,
+                };
+                if let Some(domain) = domain {
+                    for (path, span) in domain_fields(domain) {
+                        emit(path, CodeUse::OrmDomain, span);
+                    }
+                }
+                let fields = match method {
+                    "searchRead" | "read" => arg(2).map(|fields| field_names(fields)),
+                    "readGroup" => Some(
+                        [arg(2), arg(3)]
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|fields| field_names(fields))
+                            .collect(),
+                    ),
+                    "webSearchRead" | "webRead" => arg(2).map(specification),
+                    _ => None,
+                };
+                for (path, span) in fields.unwrap_or_default() {
+                    emit(path, CodeUse::OrmRead, span);
+                }
+                let values = match method {
+                    "write" => arg(2),
+                    "create" => arg(1),
+                    _ => None,
+                };
+                if let Some(values) = values {
+                    for (name, span) in value_keys(values) {
+                        emit(vec![name], CodeUse::OrmValues, span);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `orm`, `this.orm`, `env.services.orm`, `orm.silent`, or the point of
+/// sale's `pos.data`.
+fn is_orm(expr: &Expression<'_>) -> bool {
+    match expr {
+        Expression::Identifier(name) => name.name == "orm",
+        Expression::StaticMemberExpression(member) => match member.property.name.as_str() {
+            "orm" => true,
+            "silent" => is_orm(&member.object),
+            "data" => {
+                matches!(
+                    &member.object,
+                    Expression::Identifier(name) if name.name == "pos"
+                ) || matches!(
+                    &member.object,
+                    Expression::StaticMemberExpression(pos) if pos.property.name == "pos"
+                )
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// A string literal, or a template literal with nothing interpolated.
+fn string(expr: &Expression<'_>) -> Option<(String, Span)> {
+    match expr {
+        Expression::StringLiteral(literal) => {
+            Some((literal.value.display().to_string(), literal.span))
+        }
+        Expression::TemplateLiteral(template) if template.expressions.is_empty() => template
+            .quasis
+            .first()
+            .and_then(|quasi| quasi.value.cooked.as_ref())
+            .map(|cooked| (cooked.display().to_string(), template.span)),
+        _ => None,
+    }
+}
+
+fn elements<'e>(expr: &'e Expression<'e>) -> Vec<&'e Expression<'e>> {
+    match expr {
+        Expression::ArrayExpression(array) => array
+            .elements
+            .iter()
+            .filter_map(ArrayExpressionElement::as_expression)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `["name", "partner_id"]`; an aggregate such as `"amount:sum"` names
+/// `amount`.
+fn field_names(expr: &Expression<'_>) -> Vec<(Vec<String>, Span)> {
+    elements(expr)
+        .into_iter()
+        .filter_map(string)
+        .filter_map(|(name, span)| {
+            let name = name.split(':').next().unwrap_or_default().to_string();
+            (!name.is_empty()).then(|| (vec![name], span))
+        })
+        .collect()
+}
+
+/// The fields of `[["partner_id.name", "=", x], "|", ...]`.
+fn domain_fields(expr: &Expression<'_>) -> Vec<(Vec<String>, Span)> {
+    elements(expr)
+        .into_iter()
+        .filter_map(|condition| elements(condition).first().copied().and_then(string))
+        .filter(|(path, _)| !path.is_empty())
+        .map(|(path, span)| (path.split('.').map(str::to_string).collect(), span))
+        .collect()
+}
+
+/// The keys of `{ name: "x" }`, or of each object of `[{ ... }, ...]`.
+fn value_keys(expr: &Expression<'_>) -> Vec<(String, Span)> {
+    let objects: Vec<&ObjectExpression<'_>> = match expr {
+        Expression::ObjectExpression(object) => vec![object],
+        Expression::ArrayExpression(_) => elements(expr)
+            .into_iter()
+            .filter_map(|element| match element {
+                Expression::ObjectExpression(object) => Some(&**object),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    objects
+        .into_iter()
+        .flat_map(|object| keys(object))
+        .map(|(name, span, _)| (name, span))
+        .collect()
+}
+
+fn keys<'e>(object: &'e ObjectExpression<'e>) -> Vec<(String, Span, &'e Expression<'e>)> {
+    object
+        .properties
+        .iter()
+        .filter_map(|property| match property {
+            ObjectPropertyKind::ObjectProperty(property) => property
+                .key
+                .static_name()
+                .map(|name| (name.display().to_string(), property.span, &property.value)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fields of `{ specification: { partner_id: { fields: { name: {} } } } }`,
+/// related fields included: `partner_id`, then `partner_id.name`.
+fn specification(kwargs: &Expression<'_>) -> Vec<(Vec<String>, Span)> {
+    fn fields(
+        object: &ObjectExpression<'_>,
+        prefix: &[String],
+        found: &mut Vec<(Vec<String>, Span)>,
+    ) {
+        for (name, span, value) in keys(object) {
+            let mut path = prefix.to_vec();
+            path.push(name);
+            found.push((path.clone(), span));
+            if let Expression::ObjectExpression(spec) = value
+                && let Some((_, _, Expression::ObjectExpression(nested))) =
+                    keys(spec).into_iter().find(|(key, _, _)| key == "fields")
+            {
+                fields(nested, &path, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if let Expression::ObjectExpression(kwargs) = kwargs
+        && let Some((_, _, Expression::ObjectExpression(spec))) = keys(kwargs)
+            .into_iter()
+            .find(|(key, _, _)| key == "specification")
+    {
+        fields(spec, &[], &mut found);
+    }
+    found
 }
 
 struct Reader<'r> {
@@ -448,5 +687,84 @@ mod tests {
         let file = parse(&["import { a } from \"@web/a\";", "class {"]);
         assert!(!file.parsed);
         assert!(file.imports.is_empty());
+    }
+
+    fn orm(file: &JsFile) -> Vec<(String, String, u32)> {
+        file.orm_refs
+            .iter()
+            .map(|found| {
+                let CodeRoot::Model(model) = &found.root else {
+                    panic!("an ORM ref names its model: {found:?}");
+                };
+                let how = match found.how {
+                    CodeUse::OrmCall => "call",
+                    CodeUse::OrmRead => "read",
+                    CodeUse::OrmValues => "vals",
+                    CodeUse::OrmDomain => "domain",
+                    other => panic!("not an ORM use: {other:?}"),
+                };
+                (
+                    format!("{model} {}", found.path.join("."))
+                        .trim()
+                        .to_string(),
+                    how.to_string(),
+                    found.location.line.get(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_the_orm_service_is_asked_for_is_read() {
+        let file = parse(&[
+            "this.orm = useService(\"orm\");",
+            "await this.orm.call(\"sale.order\", \"action_confirm\", [ids]);",
+            "await this.orm.silent.searchRead(\"res.partner\", [[\"is_company\", \"=\", true], \"|\", [\"parent_id.name\", \"ilike\", q]], [\"name\", \"amount:sum\"]);",
+            "await orm.write(\"sale.order\", [id], { note: n });",
+            "await orm.create(\"sale.order\", [{ partner_id: p }]);",
+            "await orm.webSearchRead(\"sale.order\", [], { specification: { partner_id: { fields: { name: {} } } } });",
+            "await this.pos.data.call(\"pos.order\", \"sync\", []);",
+        ]);
+        assert_eq!(
+            orm(&file),
+            [
+                ("sale.order".into(), "call".into(), 2),
+                ("sale.order action_confirm".into(), "call".into(), 2),
+                ("res.partner".into(), "call".into(), 3),
+                ("res.partner is_company".into(), "domain".into(), 3),
+                ("res.partner parent_id.name".into(), "domain".into(), 3),
+                ("res.partner name".into(), "read".into(), 3),
+                ("res.partner amount".into(), "read".into(), 3),
+                ("sale.order".into(), "call".into(), 4),
+                ("sale.order note".into(), "vals".into(), 4),
+                ("sale.order".into(), "call".into(), 5),
+                ("sale.order partner_id".into(), "vals".into(), 5),
+                ("sale.order".into(), "call".into(), 6),
+                ("sale.order partner_id".into(), "read".into(), 6),
+                ("sale.order partner_id.name".into(), "read".into(), 6),
+                ("pos.order".into(), "call".into(), 7),
+                ("pos.order sync".into(), "call".into(), 7),
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_that_are_not_the_orm_or_not_literal_are_left_alone() {
+        let file = parse(&[
+            "o.on.call(\"sale.order\", \"x\");",
+            "this.bus.call(\"sale.order\", \"x\");",
+            "this.orm.call(model, \"x\");",
+            "this.orm.call(\"sale.order\", method);",
+            "this.orm.write(\"sale.order\", [id], { [key]: 1, ...rest });",
+            "this.orm.searchRead(\"sale.order\", domain, fields);",
+        ]);
+        assert_eq!(
+            orm(&file),
+            [
+                ("sale.order".into(), "call".into(), 4),
+                ("sale.order".into(), "call".into(), 5),
+                ("sale.order".into(), "call".into(), 6),
+            ]
+        );
     }
 }

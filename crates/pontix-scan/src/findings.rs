@@ -530,6 +530,7 @@ fn model_use(how: &ModelUse) -> String {
         ModelUse::Record => "model of a record in a data file".to_string(),
         ModelUse::Code => "opened through env in Python code".to_string(),
         ModelUse::Test => "opened through env in tests".to_string(),
+        ModelUse::WebClient => "named in an ORM call in web client code".to_string(),
     }
 }
 
@@ -543,6 +544,9 @@ fn path_use(how: &PathUse) -> String {
         PathUse::ViewExpression(view, attribute) => format!("{attribute}= in view {view}"),
         PathUse::Qweb(template, directive) => format!("{directive}= in template {template}"),
         PathUse::RecordValue(record) => format!("a value of record {record}"),
+        PathUse::Code(
+            how @ (CodeUse::OrmCall | CodeUse::OrmRead | CodeUse::OrmValues | CodeUse::OrmDomain),
+        ) => format!("web client code, {}", code_use(*how)),
         PathUse::Code(how) => format!("Python code, {}", code_use(*how)),
         PathUse::Test(how) => format!("tests, {}", code_use(*how)),
     }
@@ -553,6 +557,9 @@ fn api_use(how: &ApiUse) -> String {
         ApiUse::Import => "imported".to_string(),
         ApiUse::Attribute => "used through an imported module".to_string(),
         ApiUse::Call(model) => format!("called on {model} records"),
+        ApiUse::OrmCall(model) => {
+            format!("called on {model} through the ORM in web client code")
+        }
         ApiUse::Test(inner) => format!("{} in tests", api_use(inner)),
     }
 }
@@ -563,7 +570,10 @@ fn code_use(how: CodeUse) -> &'static str {
         CodeUse::Values => "values written",
         CodeUse::Domain => "domain",
         CodeUse::FieldString => "field name in a string",
-        CodeUse::Call => "method call",
+        CodeUse::Call | CodeUse::OrmCall => "method call",
+        CodeUse::OrmRead => "field read through the ORM",
+        CodeUse::OrmValues => "values written through the ORM",
+        CodeUse::OrmDomain => "domain sent through the ORM",
         CodeUse::Import => "import",
         CodeUse::ConfigItem
         | CodeUse::ConfigGet

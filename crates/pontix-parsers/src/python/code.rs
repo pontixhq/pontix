@@ -1524,6 +1524,10 @@ mod tests {
                     CodeUse::ConfigGet => "get",
                     CodeUse::ConfigItemTested => "item-tested",
                     CodeUse::ConfigGetTested => "get-tested",
+                    CodeUse::OrmCall => "orm-call",
+                    CodeUse::OrmRead => "orm-read",
+                    CodeUse::OrmValues => "orm-vals",
+                    CodeUse::OrmDomain => "orm-domain",
                     CodeUse::ConfigSet => "set",
                 };
                 format!("{root}:{} {how} {}", r.path.join("."), r.location.line)

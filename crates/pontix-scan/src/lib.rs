@@ -102,6 +102,9 @@ pub enum ModelUse {
     Code,
     /// `env["model"]` in the module's tests.
     Test,
+    /// An ORM call naming it in the module's web client code:
+    /// `orm.call("res.partner", ...)`.
+    WebClient,
 }
 
 /// Where a field path is written.
@@ -450,6 +453,9 @@ pub enum ApiUse {
     Attribute,
     /// Calls it on records of the model.
     Call(ModelName),
+    /// Calls it on the model through the ORM in the web client:
+    /// `orm.call(model, method)`.
+    OrmCall(ModelName),
     /// Any of these, in the module's tests.
     Test(Box<ApiUse>),
 }

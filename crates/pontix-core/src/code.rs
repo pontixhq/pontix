@@ -109,6 +109,18 @@ pub enum CodeUse {
     ConfigItemTested,
     /// [`CodeUse::ConfigGet`] whose value is only tested.
     ConfigGetTested,
+    /// A method the web client calls through the ORM service:
+    /// `orm.call("res.partner", "method")`. With an empty path, the model
+    /// any ORM call names.
+    OrmCall,
+    /// A field the web client reads through the ORM service:
+    /// `orm.searchRead(model, domain, ["name"])`.
+    OrmRead,
+    /// A field the web client writes through the ORM service:
+    /// `orm.write(model, ids, { name })`.
+    OrmValues,
+    /// A field in a domain the web client sends through the ORM service.
+    OrmDomain,
 }
 
 /// A chain of fields Python code goes through, from a root whose model is

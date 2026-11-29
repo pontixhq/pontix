@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Element, Location};
+use crate::{CodeRef, Element, Location};
 
 /// One ES module.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,6 +17,11 @@ pub struct JsFile {
     pub classes: BTreeMap<String, JsClass>,
     /// `patch(...)` calls, with `patch` imported from `@web/core/utils/patch`.
     pub patches: Vec<JsPatch>,
+    /// What the module asks the server for through the ORM service:
+    /// models, methods and fields written as literals in
+    /// `orm.call("res.partner", "method")`, `orm.searchRead(model, domain,
+    /// ["name"])` and the like, in source order.
+    pub orm_refs: Vec<CodeRef>,
     /// False when the file does not parse: nothing else in it is read.
     pub parsed: bool,
 }

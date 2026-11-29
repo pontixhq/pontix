@@ -411,7 +411,11 @@ The severity is the one a finding gets when the upgrade causes it.
   followed through the class and the classes it extends, to OWL's
   `Component`; and the templates each static template inherits
   (`t-inherit`), with its XPaths and locators against the template as
-  the web client builds it. JavaScript is parsed, never run.
+  the web client builds it. What its ORM calls ask the server for is
+  checked as Python code is: the model, the method of `orm.call`, and
+  the fields of domains, field lists, `specification`s and values, when
+  each is written as a literal (`orm`, `this.orm`, `orm.silent` and
+  `pos.data`). JavaScript is parsed, never run.
 - **Tests**: what they use from core, demo data they rely on, records
   they `env.ref`.
 - **Data**: what the upgrade does to stored columns, tables and selection
@@ -444,9 +448,11 @@ Pontix is before 1.0: what may change, and what stays.
 - **One upgrade step**: 18.0 → 19.0 only. Several steps (17.0 → 19.0) and
   20.0 are not supported yet.
 - **Not checked yet** (also listed in every report):
-  - What web client code does: method bodies, services, component props,
-    legacy `odoo.define` modules, and classes Pontix cannot follow to
-    their root (such as one extending a mixin call).
+  - What web client code does beyond its imports, patches and ORM calls:
+    the fields it reads from records (`record.data`), services, component
+    props, ORM calls whose model or fields are variables, legacy
+    `odoo.define` modules, and classes Pontix cannot follow to their root
+    (such as one extending a mixin call).
   - QWeb outside reports (website pages, portal, mail templates), and
     report variables whose model Pontix cannot tell (values a method
     returns, `t-call` with a dynamic name).

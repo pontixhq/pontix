@@ -2191,3 +2191,112 @@ fn configuration_keys_that_hold_another_kind_of_value_are_reported() {
         )]
     );
 }
+
+#[test]
+fn what_web_client_code_asks_the_orm_for_is_checked_like_python() {
+    use pontix_core::{OdooVersion, PtxCode};
+
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let write = |relative: &str, content: &str| {
+        let path = dir.path().join(relative);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("directories");
+        std::fs::write(path, content).expect("a file");
+    };
+    let manifest = |version: &str, depends: &str| {
+        format!("{{'name': 'M', 'version': '{version}.1.0', 'depends': [{depends}]}}")
+    };
+    // 19.0 drops `old_note`, `action_old` and the whole `sale.old` model.
+    for (version, list, extra) in [
+        (
+            "18.0",
+            "18",
+            "    old_note = fields.Char()\n\n    def action_old(self):\n        pass\n\n\
+             class Old(models.Model):\n    _name = 'sale.old'\n",
+        ),
+        ("19.0", "19", ""),
+    ] {
+        write(
+            &format!("core{list}/base/__manifest__.py"),
+            &manifest(version, ""),
+        );
+        write(
+            &format!("core{list}/sale/__manifest__.py"),
+            &manifest(version, "'base'"),
+        );
+        write(
+            &format!("core{list}/sale/__init__.py"),
+            "from . import models",
+        );
+        write(
+            &format!("core{list}/sale/models.py"),
+            &format!(
+                "from odoo import fields, models\n\n\
+                 class Order(models.Model):\n    _name = 'sale.order'\n    name = fields.Char()\n\n    \
+                 def action_keep(self):\n        pass\n{extra}"
+            ),
+        );
+    }
+    write(
+        "custom/custom_web/__manifest__.py",
+        &manifest("18.0", "'sale'"),
+    );
+    write(
+        "custom/custom_web/static/src/orm.js",
+        "export async function load(env) {\n\
+         const orm = env.services.orm;\n\
+         await orm.call(\"sale.order\", \"action_old\", [[1]]);\n\
+         await orm.call(\"sale.order\", \"action_keep\", [[1]]);\n\
+         await orm.searchRead(\"sale.order\", [[\"old_note\", \"!=\", false]], [\"name\", \"old_note\"]);\n\
+         await orm.write(\"sale.order\", [1], { old_note: \"x\" });\n\
+         await orm.call(\"sale.old\", \"anything\", []);\n\
+         // Not the ORM service: nothing to check.\n\
+         await this.bus.call(\"sale.old\", \"anything\");\n\
+         }",
+    );
+    for list in ["18", "19"] {
+        write(
+            &format!("src{list}/odoo/models.py"),
+            "class BaseModel:\n    def search(self): pass\n",
+        );
+    }
+    let read = |list: &str, version| {
+        let mut addons = pontix_index::scan(
+            &[
+                dir.path().join(format!("core{list}")),
+                dir.path().join("custom"),
+            ],
+            version,
+        );
+        addons.framework = pontix_index::framework(&dir.path().join(format!("src{list}")));
+        addons
+    };
+    let (source, target) = (read("18", OdooVersion::V18), read("19", OdooVersion::V19));
+    let scan = scan(&source, &target, &[ModuleName::new("custom_web")], &[]);
+    let mut found: Vec<(u32, String)> = in_code(scan.issues.clone())
+        .into_iter()
+        .map(|issue| (issue.at.line.get(), format!("{:?}", issue.problem)))
+        .collect();
+    found.sort();
+    let lines: Vec<u32> = found.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [3, 5, 5, 6, 7], "{found:#?}");
+    let report = report(&scan);
+    let codes: std::collections::BTreeSet<PtxCode> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.module.as_str() == "custom_web")
+        .filter(|finding| finding.code != PtxCode::M002)
+        .map(|finding| finding.code)
+        .collect();
+    assert!(!codes.is_empty());
+    for finding in &report.findings {
+        if finding.module.as_str() == "custom_web" && finding.code != PtxCode::M002 {
+            assert!(
+                finding
+                    .locations
+                    .iter()
+                    .all(|at| at.file.to_string_lossy().ends_with("orm.js")),
+                "{finding:?}"
+            );
+        }
+    }
+}

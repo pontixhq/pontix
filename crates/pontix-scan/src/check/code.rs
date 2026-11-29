@@ -53,7 +53,9 @@ impl Checker<'_, '_, '_, '_> {
                 None => return,
             },
             CodeRoot::Model(model) if found.path.is_empty() => {
-                let how = if in_tests {
+                let how = if is_orm(found.how) {
+                    ModelUse::WebClient
+                } else if in_tests {
                     ModelUse::Test
                 } else {
                     ModelUse::Code
@@ -75,7 +77,7 @@ impl Checker<'_, '_, '_, '_> {
                 None => return,
             },
         };
-        if found.how == CodeUse::Call {
+        if matches!(found.how, CodeUse::Call | CodeUse::OrmCall) {
             let Some((method, path)) = found.path.split_last() else {
                 return;
             };
@@ -83,7 +85,11 @@ impl Checker<'_, '_, '_, '_> {
             else {
                 return;
             };
-            let how = tested(ApiUse::Call(model.clone()));
+            let how = if found.how == CodeUse::OrmCall {
+                ApiUse::OrmCall(model.clone())
+            } else {
+                tested(ApiUse::Call(model.clone()))
+            };
             return self.method_call(&model, method, how, &found.location);
         }
         let how = if in_tests {
@@ -402,4 +408,12 @@ fn calls_itself(records: &Records, method: &str) -> bool {
                 && returned.records.root == CodeRoot::Own
                 && returned.records.path.is_empty()
     ) && records.path.is_empty()
+}
+
+/// What the web client asks the server for through the ORM service.
+fn is_orm(how: CodeUse) -> bool {
+    matches!(
+        how,
+        CodeUse::OrmCall | CodeUse::OrmRead | CodeUse::OrmValues | CodeUse::OrmDomain
+    )
 }
