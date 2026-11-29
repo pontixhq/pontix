@@ -1,6 +1,7 @@
 use std::fs;
 
 use super::*;
+use crate::CoreData;
 
 /// Two Odoo source trees and a folder of custom modules, in a temporary
 /// directory removed when dropped.
@@ -71,6 +72,7 @@ impl Trees {
             deps_to: Vec::new(),
             modules: Vec::new(),
             format: Format::Text,
+            core_data: CoreData::Full,
             output: None,
             fail_on: None,
         }
@@ -279,4 +281,38 @@ fn third_party_dependencies_are_checked_in_their_target_version() {
     let (json, _) = plan(&unchanged, false).expect("a report");
     assert!(!json.contains("res.partner.oca_code"), "{json}");
     assert!(!json.contains("\"oca_old\""), "{json}");
+}
+
+#[test]
+fn core_data_is_counted_per_module_unless_asked_in_full() {
+    let trees = Trees::new();
+    let mut args = trees.args();
+    args.core_data = CoreData::Summary;
+    let (summary, _) = plan(&args, false).expect("a report");
+    assert!(
+        summary.contains("Core data: 1 error(s) · 0 warning(s)"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("  base  1 error(s) · 0 warning(s)  (PTX-D901 1)"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("Every finding: --core-data full, or --format json."),
+        "{summary}"
+    );
+    assert!(!summary.contains("PTX-D901  Stored field"), "{summary}");
+    // The custom module's own findings are listed in full either way.
+    assert!(
+        summary.contains("PTX-F201  Field res.partner.fax"),
+        "{summary}"
+    );
+
+    args.core_data = CoreData::Full;
+    let (full, _) = plan(&args, false).expect("a report");
+    assert!(
+        full.contains("PTX-D901  Stored field res.partner.fax (Column) goes away in 19.0"),
+        "{full}"
+    );
+    assert!(!full.contains("Every finding: --core-data full"), "{full}");
 }

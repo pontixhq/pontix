@@ -60,6 +60,11 @@ pub(crate) struct PlanArgs {
     /// How to write the report.
     #[arg(long, value_enum, default_value_t = Format::Text)]
     pub(crate) format: Format,
+    /// How much of what core (and third-party dependencies) do to data the
+    /// text report lists: a count per module, or every finding. The JSON
+    /// report always lists every finding.
+    #[arg(long, value_enum, value_name = "HOW", default_value_t = CoreData::Summary)]
+    pub(crate) core_data: CoreData,
     /// Writes the report to this file instead of the screen.
     #[arg(long, value_name = "FILE", value_parser = path)]
     pub(crate) output: Option<PathBuf>,
@@ -75,6 +80,15 @@ pub(crate) enum Format {
     Text,
     /// For tools and AI agents, with a schema version.
     Json,
+}
+
+/// How much core data the text report lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum CoreData {
+    /// A count per module, by PTX code.
+    Summary,
+    /// Every finding.
+    Full,
 }
 
 /// The least severe finding that fails the run.

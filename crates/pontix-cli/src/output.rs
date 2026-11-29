@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use pontix_core::{Basis, Category, Finding, Location, ModuleName, OdooVersion, Severity};
+
+use crate::CoreData;
 use pontix_scan::Report;
 use serde::Serialize;
 
@@ -142,6 +144,15 @@ impl Paint {
     }
 }
 
+/// How the report for people is written.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Style {
+    /// Whether severities and headings are colored.
+    pub(crate) color: bool,
+    /// How much core data is listed.
+    pub(crate) core_data: CoreData,
+}
+
 /// The report for people.
 pub(crate) fn text(
     report: &Report,
@@ -149,9 +160,9 @@ pub(crate) fn text(
     deps: &[ModuleName],
     notices: &[Notice],
     roots: &Roots<'_>,
-    color: bool,
+    style: Style,
 ) -> String {
-    let paint = Paint { color };
+    let paint = Paint { color: style.color };
     let mut out = String::new();
     let (from, to) = (report.source.series(), report.target.series());
     let _ = writeln!(
@@ -229,8 +240,13 @@ pub(crate) fn text(
                 "{others} (every database with these modules installed)"
             ))
         );
-        for finding in &core {
-            finding_text(&mut out, finding, roots, &paint);
+        match style.core_data {
+            CoreData::Full => {
+                for finding in &core {
+                    finding_text(&mut out, finding, roots, &paint);
+                }
+            }
+            CoreData::Summary => core_summary(&mut out, &core),
         }
     }
 
@@ -245,6 +261,49 @@ pub(crate) fn text(
         "No finding is not the same as safe: test the upgrade on a copy of the database."
     );
     out
+}
+
+/// What core does to data, as a count per module and PTX code: it holds
+/// for every database with these modules installed, so it is not listed
+/// among the custom modules' findings.
+fn core_summary(out: &mut String, core: &[&Finding]) {
+    let mut modules: Vec<&ModuleName> = core.iter().map(|finding| &finding.module).collect();
+    modules.sort();
+    modules.dedup();
+    let width = modules
+        .iter()
+        .map(|module| module.as_str().len())
+        .max()
+        .unwrap_or(0);
+    for module in modules {
+        let found: Vec<&Finding> = core
+            .iter()
+            .copied()
+            .filter(|finding| &finding.module == module)
+            .collect();
+        let [errors, warnings, infos] = counts(found.iter().copied());
+        let mut severities = vec![
+            format!("{errors} error(s)"),
+            format!("{warnings} warning(s)"),
+        ];
+        if infos > 0 {
+            severities.push(format!("{infos} info"));
+        }
+        let mut codes: Vec<&str> = found.iter().map(|finding| finding.code.as_str()).collect();
+        codes.sort_unstable();
+        let by_code: Vec<String> = codes
+            .chunk_by(|a, b| a == b)
+            .map(|same| format!("{} {}", same[0], same.len()))
+            .collect();
+        let _ = writeln!(
+            out,
+            "  {:<width$}  {}  ({})",
+            module.as_str(),
+            severities.join(" · "),
+            by_code.join(", ")
+        );
+    }
+    let _ = writeln!(out, "  Every finding: --core-data full, or --format json.");
 }
 
 fn finding_text(out: &mut String, finding: &Finding, roots: &Roots<'_>, paint: &Paint) {

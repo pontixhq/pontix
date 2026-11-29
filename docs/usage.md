@@ -85,11 +85,14 @@ pontix plan --from 18.0 --to 19.0 \
 | `--deps-to DIR` | The same third-party modules in the `--to` version. Needs `--deps`. |
 | `--modules a,b,c` | Report only these modules. |
 | `--format text\|json` | `text` (default) for people, `json` for tools and AI agents. |
+| `--core-data summary\|full` | In the text report, what core and third-party dependencies do to data: a count per module (`summary`, default) or every finding (`full`). The JSON report always has every finding. |
 | `--output FILE` | Write the report to a file instead of the screen. |
 | `--fail-on error\|warning` | Exit with code 1 when a finding is at least this severe. |
 
 Pontix prints `pontix: checking N module(s) ...` on stderr, then the
-report. Colors are used on a terminal only; `NO_COLOR` turns them off.
+report. Colors are used on a terminal only; `NO_COLOR` turns them off. On
+Windows, Pontix turns on the console's color support itself; a console
+that has none gets the report without colors.
 
 ## Paths and shells
 
@@ -225,12 +228,22 @@ sale_mrp_bom
   `WARN` needs a look and may break; `INFO` is worth knowing. A problem
   that was already there before the upgrade is `INFO`: the upgrade did
   not cause it. Findings in tests are warnings.
-- **Core and dependency data** lists what the upgrade does to the data
-  of every database with these modules installed, whatever your code
-  does: stored columns and tables that go away (`PTX-D901`), selection
-  keys that are dropped (`PTX-D902`), stored fields that change type
+- **Core and dependency data** is what the upgrade does to the data of
+  every database with these modules installed, whatever your code does:
+  stored columns and tables that go away (`PTX-D901`), selection keys
+  that are dropped (`PTX-D902`), stored fields that change type
   (`PTX-D903`). Odoo's own upgrade scripts may handle them; Pontix shows
-  them so that you check.
+  them so that you check. By default the text report counts them per
+  module and code:
+
+  ```text
+  Core data (every database with these modules installed)
+    account     39 error(s) · 4 warning(s)  (PTX-D901 39, PTX-D902 4)
+    base        19 error(s) · 6 warning(s)  (PTX-D901 19, PTX-D902 1, PTX-D903 5)
+    Every finding: --core-data full, or --format json.
+  ```
+
+  `--core-data full` lists each one, like the findings of your modules.
 - The report ends with **what Pontix does not check** yet. No finding
   does not mean the upgrade is safe: test it on a copy of the database.
 

@@ -43,7 +43,10 @@ pub(crate) fn run(args: &PlanArgs) -> Result<Outcome, String> {
     let color = args.output.is_none()
         && args.format == Format::Text
         && std::io::stdout().is_terminal()
-        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        // The Windows console shows colors only once asked to; where it
+        // cannot, the report goes without them.
+        && enable_ansi_support::enable_ansi_support().is_ok();
     let (rendered, outcome) = plan(args, color)?;
     match &args.output {
         Some(file) => fs::write(file, rendered)
@@ -186,7 +189,17 @@ pub(crate) fn plan(args: &PlanArgs, color: bool) -> Result<(String, Outcome), St
         to: args.to,
     };
     let rendered = match args.format {
-        Format::Text => output::text(&report, &selected, &in_deps, &notices, &roots, color),
+        Format::Text => output::text(
+            &report,
+            &selected,
+            &in_deps,
+            &notices,
+            &roots,
+            output::Style {
+                color,
+                core_data: args.core_data,
+            },
+        ),
         Format::Json => output::json(&report, &selected, &in_deps, &notices, &roots),
     };
     let failed = args.fail_on.is_some_and(|level| {
