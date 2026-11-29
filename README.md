@@ -64,6 +64,85 @@ The full guide — options, how modules and dependencies are checked, the
 text and JSON reports, every PTX code, and the known limitations — is in
 [docs/usage.md](docs/usage.md).
 
+## Example
+
+The OCA module `stock_picking_invoicing` (from
+[OCA/account-invoicing](https://github.com/OCA/account-invoicing), branch
+18.0), checked for 19.0 with the two OCA repositories it depends on given as
+`--deps`/`--deps-to`. Shortened (`...`); every error and warning below matches a
+change OCA made when it ported the module to 19.0.
+
+```text
+Pontix plan 18.0 -> 19.0 · 1 module(s) checked
+
+Custom modules: 9 error(s) · 2 warning(s) · 8 info
+  code break 11 · data loss 0 · data risk 0 · behavior 0 · housekeeping 0
+Core and dependency data: 118 error(s) · 11 warning(s)
+
+stock_picking_invoicing
+  ERROR  PTX-M002  Manifest version 18.0.2.0.3 is not a 19.0 version: Odoo skips the module without an error.
+         at: stock_picking_invoicing/__manifest__.py:1
+         evidence: Odoo rule: odoo/modules/module.py, adapt_version and the installable check
+  ERROR  PTX-F201  Field product.product.uom_po_id does not exist in 19.0 (path product_id.uom_po_id in Python code, attribute).
+         at: stock_picking_invoicing/models/stock_move.py:55
+         evidence: [18.0] addons/product/models/product_template.py:129 · gone in 19.0
+  ...
+  ERROR  PTX-F202  Field product.supplierinfo.product_uom does not exist in 19.0 (path product_uom in Python code, attribute).
+         at: stock_picking_invoicing/models/stock_move.py:91
+         evidence: [18.0] addons/product/models/product_supplierinfo.py:33 · gone in 19.0
+         suggestion: product.supplierinfo.product_uom_id (high)
+  ERROR  PTX-A101  odoo.fields.first does not exist in 19.0 (used through an imported module).
+         at: stock_picking_invoicing/models/stock_move.py:38, stock_picking_invoicing/models/stock_move.py:61, stock_picking_invoicing/models/stock_move.py:79, (+4)
+         evidence: [18.0] odoo/fields.py:74 · gone in 19.0
+  WARN   PTX-A102  BaseModel.read_group is deprecated in 19.0 (called on stock.picking records): it still works, but core warns that it will go.
+         at: stock_picking_invoicing/models/stock_picking_type.py:19
+         evidence: [18.0] odoo/models.py:2819 · [19.0] odoo/orm/models.py:2755
+  INFO   PTX-P403  Core logic this override of stock.picking.action_assign extends changed in 19.0: check its behavior.
+         at: stock_picking_invoicing/models/stock_picking.py:40
+         evidence: [18.0] addons/stock/models/stock_picking.py:1190 · [19.0] addons/stock/models/stock_picking.py:1233
+  ...
+
+Core and dependency data (every database with these modules installed)
+  account        39 error(s) · 4 warning(s)  (PTX-D901 39, PTX-D902 4)
+  base           19 error(s) · 6 warning(s)  (PTX-D901 19, PTX-D902 1, PTX-D903 5)
+  stock          31 error(s) · 0 warning(s)  (PTX-D901 31)
+  ...
+  Every finding: --core-data full, or --format json.
+
+Not checked: js logic, qweb outside reports, untyped python.
+No finding is not the same as safe: test the upgrade on a copy of the database.
+```
+
+`at:` is where the module says it, `evidence:` where Odoo declares it in each
+version. How to read every part of the report, and the JSON form for tools and
+AI agents, is in [docs/usage.md](docs/usage.md#reading-the-text-report).
+
+## Stability
+
+Pontix is before 1.0. Exit codes (0, 1, 2) stay as they are, and the JSON
+report carries a `schema_version` that is raised for any change that can break
+a tool reading it. The text report is for people and may change at any time,
+and the meaning of a PTX code can still be narrowed or widened. See
+[Stability](docs/usage.md#stability).
+
+## License
+
+Pontix is open source in two parts:
+
+- `pontix-core`, `pontix-parsers`, `pontix-index` and `pontix-diff` are under
+  the [Apache License 2.0](LICENSE-APACHE).
+- `pontix-scan` and `pontix-cli` are under the
+  [Functional Source License 1.1, ALv2 Future License](LICENSE-FSL.md)
+  (FSL-1.1-ALv2). You may use, copy, modify and redistribute them for any
+  purpose except a *Competing Use*: making them available to others in a
+  commercial product or service that substitutes for Pontix or offers the
+  same or substantially similar functionality. The license names as
+  permitted your internal use, non-commercial education and research, and
+  professional services you provide to a licensee using the software. Each
+  version becomes Apache-2.0 two years after it is made available.
+
+This summary is not legal advice: the license texts decide.
+
 ## Development
 
 ```sh

@@ -18,6 +18,7 @@ Supported upgrade: **Odoo 18.0 → 19.0**.
 - [Exit codes and CI](#exit-codes-and-ci)
 - [PTX codes](#ptx-codes)
 - [What Pontix checks and how](#what-pontix-checks-and-how)
+- [Stability](#stability)
 - [Known limitations](#known-limitations)
 - [Security](#security)
 
@@ -414,6 +415,24 @@ The severity is the one a finding gets when the upgrade causes it.
 Every finding is backed by the Odoo source of both versions, or by an
 Odoo rule Pontix names. When Pontix cannot tell, it says nothing rather
 than guess: precision comes first.
+
+## Stability
+
+Pontix is before 1.0: what may change, and what stays.
+
+- **Exit codes** `0` (done), `1` (a finding reached `--fail-on`) and `2`
+  (bad input) stay as they are.
+- **The JSON report** carries `schema_version`. It is raised for any change
+  that can break a tool reading the report: a field removed, renamed or
+  given another meaning. New fields can be added without raising it, so a
+  tool should ignore fields it does not know.
+- **PTX codes** are never reused for another problem. Until 1.0, what a
+  code covers can still be narrowed or widened, and a finding's severity
+  can change; for example, `PTX-F202` now needs a `high` or `medium` rename,
+  and a `low` one is reported as `PTX-F201`.
+- **The text report** is for people: its layout and wording can change at
+  any time. Tools should read `--format json`, not the text.
+- **Command line options** can still change before 1.0.
 
 ## Known limitations
 
