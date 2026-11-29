@@ -135,6 +135,7 @@ pub fn parse_python_with(file: &Path, source: &str, read_code: bool) -> PythonFi
                     compound => reader.nested_classes(compound),
                 }
             }
+            reader.set_fields(&parsed.syntax().body);
             let mut refs = EnvRefs { found: Vec::new() };
             refs.visit_body(&parsed.syntax().body);
             reader.out.xmlid_refs = refs
@@ -266,6 +267,11 @@ impl Reader<'_> {
                     name: def.name.as_str().to_string(),
                     params: method::params(def),
                     calls_super: method::calls_super(def),
+                    signals_unsupported: method::signals_unsupported(def),
+                    first_param_compared: method::first_param_compared(def)
+                        .into_iter()
+                        .map(|(literal, at)| (literal, self.source.location(at)))
+                        .collect(),
                     field_paths: method::field_paths(def)
                         .into_iter()
                         .map(|(decorator, paths, at)| FieldPaths {
@@ -289,7 +295,15 @@ impl Reader<'_> {
                 continue;
             }
             if let Some((target, value)) = field_assignment(stmt) {
-                self.field(&mut model, stmt, target, value);
+                if let Some(field) = self.field(
+                    model.name.as_ref(),
+                    stmt.range(),
+                    target.id.as_str(),
+                    target.range.start(),
+                    value,
+                ) {
+                    model.fields.push(field);
+                }
                 continue;
             }
             let Some(assignment) = model_attribute(stmt) else {
@@ -339,11 +353,16 @@ impl Reader<'_> {
         }
     }
 
-    /// Adds `target = value` to the model when the value is a field.
-    fn field(&mut self, model: &mut ModelDef, stmt: &Stmt, target: &ExprName, value: &Expr) {
-        let Some(declaration) = field::field(value, model.name.as_ref()) else {
-            return;
-        };
+    /// The field `name = value` declares, when the value is a field.
+    fn field(
+        &mut self,
+        model: Option<&ModelName>,
+        stmt: TextRange,
+        name: &str,
+        at: TextSize,
+        value: &Expr,
+    ) -> Option<FieldDef> {
+        let declaration = field::field(value, model)?;
         let Field::Declared {
             field_type,
             comodel,
@@ -351,20 +370,20 @@ impl Reader<'_> {
             params,
         } = declaration
         else {
-            self.report(DiagnosticKind::UnrecognizedField, stmt.range());
-            return;
+            self.report(DiagnosticKind::UnrecognizedField, stmt);
+            return None;
         };
         let comodel = match comodel {
             Comodel::Absent => None,
             Comodel::Named(name) => Some(name),
             Comodel::Unreadable => {
                 // The field exists either way; only its comodel is unknown.
-                self.report(DiagnosticKind::UnrecognizedComodel, stmt.range());
+                self.report(DiagnosticKind::UnrecognizedComodel, stmt);
                 None
             }
         };
-        model.fields.push(FieldDef {
-            name: FieldName::new(target.id.as_str()),
+        Some(FieldDef {
+            name: FieldName::new(name),
             field_type,
             comodel,
             attrs,
@@ -372,8 +391,86 @@ impl Reader<'_> {
                 .into_iter()
                 .map(|(name, start)| (name, self.source.location(start)))
                 .collect(),
-            location: self.source.location(target.range.start()),
-        });
+            location: self.source.location(at),
+        })
+    }
+
+    /// Fields set on a model class after its body, as Odoo does for a name
+    /// that is a Python keyword: `global_ = fields.Boolean(...)` then
+    /// `setattr(IrRule, 'global', global_)`.
+    fn set_fields(&mut self, body: &[Stmt]) {
+        let mut values: Vec<(&str, &Expr)> = Vec::new();
+        for stmt in body {
+            match stmt {
+                Stmt::Assign(assign) => {
+                    if let [Expr::Name(target)] = assign.targets.as_slice() {
+                        values.push((target.id.as_str(), &assign.value));
+                    }
+                }
+                Stmt::Expr(expr) => {
+                    let Expr::Call(call) = &*expr.value else {
+                        continue;
+                    };
+                    let (
+                        Expr::Name(function),
+                        [Expr::Name(class), Expr::StringLiteral(name), value],
+                    ) = (&*call.func, call.arguments.args.as_ref())
+                    else {
+                        continue;
+                    };
+                    if function.id.as_str() != "setattr" || !call.arguments.keywords.is_empty() {
+                        continue;
+                    }
+                    let value = match value {
+                        Expr::Name(bound) => match values
+                            .iter()
+                            .rev()
+                            .find(|(name, _)| *name == bound.id.as_str())
+                        {
+                            Some((_, value)) => *value,
+                            None => continue,
+                        },
+                        written => written,
+                    };
+                    let class = class.id.as_str();
+                    let Some(model_name) = self
+                        .out
+                        .models
+                        .iter()
+                        .chain(self.out.candidates.iter().map(|candidate| &candidate.model))
+                        .find(|model| model.class_name == class)
+                        .map(|model| model.name.clone())
+                    else {
+                        continue;
+                    };
+                    let Some(field) = self.field(
+                        model_name.as_ref(),
+                        stmt.range(),
+                        name.value.to_str(),
+                        name.range.start(),
+                        value,
+                    ) else {
+                        continue;
+                    };
+                    let model = self
+                        .out
+                        .models
+                        .iter_mut()
+                        .find(|model| model.class_name == class)
+                        .or_else(|| {
+                            self.out
+                                .candidates
+                                .iter_mut()
+                                .map(|candidate| &mut candidate.model)
+                                .find(|model| model.class_name == class)
+                        });
+                    if let Some(model) = model {
+                        model.fields.push(field);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// The `odoo.models` class the model derives from, through its first
@@ -675,6 +772,30 @@ mod tests {
 
     fn name(value: &str) -> ModelName {
         ModelName::new(value)
+    }
+
+    #[test]
+    fn fields_set_on_the_class_after_its_body_are_read() {
+        let file = parse(&[
+            "from odoo import fields, models",
+            "",
+            "class IrRule(models.Model):",
+            "    _name = 'ir.rule'",
+            "    name = fields.Char()",
+            "",
+            "global_ = fields.Boolean(compute='_compute_global', store=True)",
+            "setattr(IrRule, 'global', global_)",
+            "setattr(IrRule, 'other', fields.Char())",
+            "setattr(Unknown, 'lost', fields.Char())",
+            "setattr(IrRule, 'not_a_field', 3)",
+        ]);
+        let fields: Vec<&str> = only_model(&file)
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(fields, ["name", "global", "other"]);
+        assert_eq!(only_model(&file).fields[1].location.line.get(), 8);
     }
 
     #[test]

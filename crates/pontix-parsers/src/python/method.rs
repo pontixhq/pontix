@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use pontix_core::ApiDecorator;
 use ruff_python_ast::comparable::{ComparableExpr, ComparableStmt};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
-use ruff_python_ast::{Expr, Stmt, StmtFunctionDef};
+use ruff_python_ast::{CmpOp, Expr, Stmt, StmtFunctionDef};
 use ruff_text_size::{Ranged, TextSize};
 
 /// Parameter names in declaration order, without the receiver (`self` or
@@ -37,6 +37,144 @@ pub(super) fn params(def: &StmtFunctionDef) -> Vec<String> {
         .chain(keyword_only)
         .chain(kwarg)
         .collect()
+}
+
+/// The string literals the first parameter after the receiver is compared
+/// with, with where each comparison is: `operator == '='`,
+/// `operator not in ('in', 'not in')`. Only `==`, `!=`, `in` and `not in`
+/// count, against a literal or a tuple, list or set of literals. A substring
+/// test, `'not' in operator`, counts as a comparison with the forms `'in'`
+/// and `'not in'` it tells apart.
+pub(super) fn first_param_compared(def: &StmtFunctionDef) -> Vec<(String, TextSize)> {
+    let Some(name) = params(def)
+        .into_iter()
+        .next()
+        .filter(|name| !name.starts_with('*'))
+    else {
+        return Vec::new();
+    };
+    let mut finder = Compared {
+        name,
+        found: Vec::new(),
+    };
+    for stmt in &def.body {
+        finder.visit_stmt(stmt);
+    }
+    finder.found
+}
+
+struct Compared {
+    name: String,
+    found: Vec<(String, TextSize)>,
+}
+
+impl Compared {
+    fn is_param(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::Name(name) if name.id.as_str() == self.name)
+    }
+}
+
+impl<'a> Visitor<'a> for Compared {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        // A nested function has parameters of its own.
+        if !matches!(stmt, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
+            walk_stmt(self, stmt);
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::Compare(compare) = expr {
+            for (index, op) in compare.ops.iter().enumerate() {
+                let (left, right) = (&compare.operands[index], &compare.operands[index + 1]);
+                if matches!(op, CmpOp::In | CmpOp::NotIn)
+                    && self.is_param(right)
+                    && let Expr::StringLiteral(part) = left
+                {
+                    let part = part.value.to_str();
+                    for form in ["in", "not in"] {
+                        if form.contains(part) {
+                            self.found.push((form.to_string(), compare.range.start()));
+                        }
+                    }
+                    continue;
+                }
+                let other = match op {
+                    CmpOp::Eq | CmpOp::NotEq if self.is_param(left) => right,
+                    CmpOp::Eq | CmpOp::NotEq if self.is_param(right) => left,
+                    CmpOp::In | CmpOp::NotIn if self.is_param(left) => right,
+                    _ => continue,
+                };
+                let items: &[Expr] = match other {
+                    Expr::Tuple(tuple) => &tuple.elts,
+                    Expr::List(list) => &list.elts,
+                    Expr::Set(set) => &set.elts,
+                    single => std::slice::from_ref(single),
+                };
+                for item in items {
+                    if let Expr::StringLiteral(literal) = item {
+                        self.found
+                            .push((literal.value.to_str().to_string(), compare.range.start()));
+                    }
+                }
+            }
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Whether the body returns `NotImplemented` or raises `NotImplementedError`
+/// or a `UserError` or one of its subclasses in `odoo.exceptions`, outside
+/// nested functions.
+pub(super) fn signals_unsupported(def: &StmtFunctionDef) -> bool {
+    let mut finder = Unsupported { found: false };
+    for stmt in &def.body {
+        finder.visit_stmt(stmt);
+    }
+    finder.found
+}
+
+/// Exceptions the ORM catches when a search method gives up on an operator.
+const SOFT_EXCEPTIONS: [&str; 5] = [
+    "NotImplementedError",
+    "UserError",
+    "ValidationError",
+    "AccessError",
+    "MissingError",
+];
+
+struct Unsupported {
+    found: bool,
+}
+
+impl<'a> Visitor<'a> for Unsupported {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => return,
+            Stmt::Return(ret) => {
+                if matches!(ret.value.as_deref(), Some(Expr::Name(name)) if name.id.as_str() == "NotImplemented")
+                {
+                    self.found = true;
+                }
+            }
+            Stmt::Raise(raise) => {
+                let raised = match raise.exc.as_deref() {
+                    Some(Expr::Call(call)) => &*call.func,
+                    Some(other) => other,
+                    None => return walk_stmt(self, stmt),
+                };
+                let name = match raised {
+                    Expr::Name(name) => Some(name.id.as_str()),
+                    Expr::Attribute(attribute) => Some(attribute.attr.as_str()),
+                    _ => None,
+                };
+                if name.is_some_and(|name| SOFT_EXCEPTIONS.contains(&name)) {
+                    self.found = true;
+                }
+            }
+            _ => {}
+        }
+        walk_stmt(self, stmt);
+    }
 }
 
 /// The field paths of each `@api.depends`, `@api.onchange` and
@@ -204,6 +342,50 @@ mod tests {
             Some(Stmt::FunctionDef(def)) => def,
             other => panic!("expected a function, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn telling_the_orm_an_operator_is_unsupported_is_seen() {
+        let unsupported = |body: &str| {
+            signals_unsupported(&method(&["def _search_x(self, operator, value):", body]))
+        };
+        assert!(unsupported("    return NotImplemented"));
+        assert!(unsupported("    raise NotImplementedError('only =')"));
+        assert!(unsupported("    raise exceptions.UserError(_('no'))"));
+        assert!(unsupported(
+            "    if operator != '=':\n        raise ValidationError('x')"
+        ));
+        assert!(!unsupported(
+            "    raise ValueError('Unsupported search operator')"
+        ));
+        assert!(!unsupported(
+            "    def inner():\n        return NotImplemented\n    return []"
+        ));
+    }
+
+    #[test]
+    fn first_parameter_comparisons_are_read() {
+        let def = method(&[
+            "def _search_x(self, operator, value):",
+            "    if operator == '=' and value:",
+            "        return []",
+            "    if '!=' == operator or operator in ('<>', 'not in'):",
+            "        return []",
+            "    if operator not in ['in']:",
+            "        return NotImplemented",
+            "    if value == 'ignored' or other == '=':",
+            "        return []",
+            "    if 'not' in operator or 'like' in operator:",
+            "        return []",
+            "    def nested(operator):",
+            "        return operator == 'like'",
+        ]);
+        let found: Vec<String> = first_param_compared(&def)
+            .into_iter()
+            .map(|(literal, _)| literal)
+            .collect();
+        assert_eq!(found, ["=", "!=", "<>", "not in", "in", "not in"]);
+        assert!(first_param_compared(&method(&["def f(self):", "    return 1"])).is_empty());
     }
 
     #[test]

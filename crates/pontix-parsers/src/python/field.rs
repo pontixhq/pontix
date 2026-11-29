@@ -123,8 +123,8 @@ fn comodel(call: &ExprCall, model_name: Option<&ModelName>) -> Comodel {
     }
 }
 
-/// Reads `store=`, `compute=`, `related=`, `attachment=`, `selection=` and
-/// `selection_add=`. A `Selection` field also takes its selection as the
+/// Reads `store=`, `compute=`, `related=`, `attachment=`, `selection=`,
+/// `selection_add=` and `search=`. A `Selection` field also takes its selection as the
 /// first positional argument. With `**kwargs` in the call, any argument the
 /// call does not write explicitly may come from there, so it is unreadable.
 fn attrs(call: &ExprCall, field_type: &FieldType) -> FieldAttrs {
@@ -135,6 +135,7 @@ fn attrs(call: &ExprCall, field_type: &FieldType) -> FieldAttrs {
         attachment: argument(call, "attachment", boolean),
         selection: argument(call, "selection", selection_keys),
         selection_add: argument(call, "selection_add", selection_keys),
+        search: argument(call, "search", method_name),
     };
     if *field_type == FieldType::Selection
         && !attrs.selection.is_given()

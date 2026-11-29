@@ -240,6 +240,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-P404 | warning | A core method the module overrides without `super()` is gone. |
 | PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone. |
 | PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target. |
+| PTX-A103 | warning | A field's `search=` method waits for `'='`, `'!='` or `'<>'`, handles neither `'in'` nor `'not in'`, and never returns `NotImplemented`: Odoo 19 normalizes conditions before calling it, so the search takes another branch or fails. |
 | PTX-R601 | error | A record the module refers to by external id is gone. |
 | PTX-R602 | warning | A data file loaded without demo data refers to a record only demo data creates: installing on a database without demo data fails. |
 | PTX-X301 | error | An inheriting view's XPath or locator (`<field>`, `<button name>`, ...) finds nothing in the view it inherits, as the target version makes it. |
@@ -254,8 +255,10 @@ The severity is the one a finding gets when the upgrade causes it.
   `auto_install`), `__openerp__.py`, `migrations/` folders.
 - **Python models**: `_name` / `_inherit` / `_inherits`, field
   declarations (type, comodel, `related`, `compute`, selection keys,
-  parameters), method overrides (gone, parameters, core body changed),
-  `@api.depends` / `onchange` / `constrains` paths.
+  parameters, also fields set with `setattr` after the class), method
+  overrides (gone, parameters, core body changed), `@api.depends` /
+  `onchange` / `constrains` paths, and `search=` methods that wait for
+  operators the target's ORM no longer passes.
 - **Python code** in methods and tests: fields and models reached through
   `self`, `self.env[...]`, `env.ref(...)`, `Form(...)`, comprehensions and
   local variables; framework imports and calls (`odoo.fields.first`,
@@ -265,7 +268,11 @@ The severity is the one a finding gets when the upgrade causes it.
   as `ir.model.access.csv`), view fields, the fields that view
   expressions name (`invisible`, `readonly`, `required`,
   `column_invisible`, `context`, and both sides of `domain` and
-  `filter_domain`), and inheriting views.
+  `filter_domain`), and inheriting views. For views, Pontix rebuilds the
+  inherited view in each version (the base view plus every extension
+  your module installs, in Odoo's order) and checks each XPath and
+  locator against it. It reports only what found something in the source
+  version, so a view Pontix cannot rebuild with certainty is left alone.
 - **QWeb reports**: for each report (`ir.actions.report`), Pontix renders
   its template as the source version does (every extension in scope
   applied, `t-call` followed) knowing that `docs` holds records of the
@@ -273,12 +280,7 @@ The severity is the one a finding gets when the upgrade causes it.
   variables through fields. It checks the fields your module's elements
   read in `t-field`, `t-esc`, `t-out`, `t-if`, `t-value`, `t-att-*` and
   `t-attf-*`. A variable it cannot type, such as one a method returns,
-  is left alone. For views,
-  Pontix rebuilds the inherited view in each version (the base view plus
-  every extension your module installs, in Odoo's order) and checks each
-  XPath and locator against it. It reports only what found something in
-  the source version, so a view Pontix cannot rebuild with certainty is
-  left alone.
+  is left alone.
 - **Tests**: what they use from core, demo data they rely on, records
   they `env.ref`.
 - **Data**: what the upgrade does to stored columns, tables and selection

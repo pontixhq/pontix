@@ -54,6 +54,16 @@ impl OdooVersion {
         }
     }
 
+    /// Whether the ORM normalizes a condition before it calls a field's
+    /// `search=` method: `'='` arrives as `'in'`, `'!='` as `'not in'`, and a
+    /// boolean condition as `'in'`/`'not in'` `[True]`. New in Odoo 19.
+    pub fn normalizes_search_operators(self) -> bool {
+        match self {
+            Self::V18 => false,
+            Self::V19 => true,
+        }
+    }
+
     /// The series string, as in `odoo/release.py`: `18.0`, `19.0`.
     pub fn series(self) -> &'static str {
         match self {

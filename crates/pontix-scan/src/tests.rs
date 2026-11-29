@@ -51,6 +51,8 @@ fn method(file: &str, name: &str, params: &[&str], fingerprint: u64, line: u32) 
         calls_super: false,
         field_paths: Vec::new(),
         code_refs: Vec::new(),
+        first_param_compared: Vec::new(),
+        signals_unsupported: false,
         fingerprint,
         location: at(file, line),
     }
@@ -1642,4 +1644,79 @@ fn fields_a_report_template_reads_are_followed_from_the_report_model() {
             ("sale.order".to_string(), "note".to_string(), "t-attf-class"),
         ]
     );
+}
+
+#[test]
+fn search_methods_that_wait_for_operators_the_target_no_longer_passes_are_warnings() {
+    use pontix_core::PtxCode;
+
+    let file = "custom_sale/models.py";
+    let searched = |field_name: &str, method: &str, line: u32| FieldDef {
+        attrs: FieldAttrs {
+            search: Written::Value(method.to_string()),
+            ..FieldAttrs::default()
+        },
+        ..field(file, field_name, FieldType::Boolean, None, line)
+    };
+    let search = |name: &str, compared: &[(&str, u32)], line: u32| MethodDef {
+        first_param_compared: compared
+            .iter()
+            .map(|(operator, line)| (operator.to_string(), at(file, *line)))
+            .collect(),
+        ..method(file, name, &["operator", "value"], 7, line)
+    };
+    let (mut source, mut target) = (source(), target());
+    for addons in [&mut source, &mut target] {
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        let model = &mut custom.models[0];
+        model
+            .fields
+            .push(searched("can_review", "_search_can_review", 80));
+        model
+            .fields
+            .push(searched("is_late", "_search_is_late", 81));
+        model
+            .fields
+            .push(searched("is_open", "_search_is_open", 82));
+        model
+            .methods
+            .push(search("_search_can_review", &[("=", 91), ("!=", 93)], 90));
+        // Handles the normalized forms too: fine.
+        model
+            .methods
+            .push(search("_search_is_late", &[("=", 101), ("in", 102)], 100));
+        // Compares with nothing the ORM changed.
+        model
+            .methods
+            .push(search("_search_is_open", &[("ilike", 111)], 110));
+        // Returns NotImplemented for 'in': the ORM retries with '='.
+        model
+            .fields
+            .push(searched("is_done", "_search_is_done", 83));
+        model.methods.push(MethodDef {
+            signals_unsupported: true,
+            ..search("_search_is_done", &[("=", 121)], 120)
+        });
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
+    let found: Vec<u32> = scan
+        .issues
+        .iter()
+        .filter(|issue| matches!(issue.problem, Problem::SearchOperator { .. }))
+        .map(|issue| issue.at.line.get())
+        .collect();
+    assert_eq!(found, [91, 93]);
+    let finding = report(&scan)
+        .findings
+        .into_iter()
+        .find(|finding| finding.code == PtxCode::A103)
+        .expect("an A103 finding");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(finding.subject, "sale.order.can_review");
+    assert!(matches!(finding.basis, pontix_core::Basis::Rule(_)));
+    assert_eq!(finding.locations.len(), 2);
 }

@@ -352,6 +352,17 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 "Data file refers to record {xmlid}, which only demo data creates: installing on a {target} database without demo data fails."
             ),
         ),
+        Problem::SearchOperator {
+            model,
+            field,
+            method,
+        } => plain(
+            PtxCode::A103,
+            format!("{model}.{field}"),
+            format!(
+                "{method}, the search method of {model}.{field}, waits for '=', '!=' or '<>' and never for 'in'/'not in': the {target} ORM passes '=' as 'in' and '!=' as 'not in', and retries with the old form only after return NotImplemented, so searching on the field takes another branch or fails."
+            ),
+        ),
         // One finding per module: the fix is one choice for all its tests.
         // The message, naming the records, is written once they are known.
         Problem::DemoRecord { xmlid } => plain(

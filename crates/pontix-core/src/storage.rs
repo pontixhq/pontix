@@ -56,6 +56,7 @@ pub fn merge(earlier: &FieldAttrs, later: &FieldAttrs) -> FieldAttrs {
         attachment: pick(&earlier.attachment, &later.attachment),
         selection,
         selection_add,
+        search: pick(&earlier.search, &later.search),
     }
 }
 

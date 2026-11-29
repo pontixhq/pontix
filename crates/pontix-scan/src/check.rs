@@ -25,6 +25,13 @@ use crate::{Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since};
 /// one-item `_inherit` list as the name too.
 const MODEL_NAME_RULE: &str = "odoo/orm/models.py, MetaModel (19.0) vs odoo/models.py (18.0)";
 
+/// Where Odoo says what operators a field's search method gets.
+const SEARCH_OPERATOR_RULE: &str = "odoo/orm/fields.py, the search parameter of Field, and odoo/orm/domains.py, _optimize_field_search_method (19.0)";
+
+/// Operators a search method gets in the source version and never in a
+/// target that normalizes conditions.
+const OLD_OPERATORS: [&str; 3] = ["=", "!=", "<>"];
+
 /// One version: the installation with the modules being upgraded, and the
 /// core it installs on its own.
 pub(crate) struct Side<'i, 'a> {
@@ -316,6 +323,7 @@ impl Checker<'_, '_, '_, '_> {
             }
             self.redeclared(&name, field);
             self.field_parameters(&name, field);
+            self.search_operators(&name, def, field);
         }
         for method in &def.methods {
             for paths in &method.field_paths {
@@ -795,6 +803,55 @@ impl Checker<'_, '_, '_, '_> {
                     before: Some(before.location.clone()),
                     after: None,
                     rule: None,
+                },
+            );
+        }
+    }
+
+    /// The search method of a field, defined in the same class, that waits
+    /// for an operator the target's ORM no longer passes, handles none it
+    /// does, and never tells the ORM it cannot (`return NotImplemented`),
+    /// which would make it retry with the old form.
+    fn search_operators(&mut self, model: &ModelName, def: &ModelDef, field: &FieldDef) {
+        let changes = self.versions.changes;
+        if changes.source.normalizes_search_operators()
+            || !changes.target.normalizes_search_operators()
+        {
+            return;
+        }
+        let Written::Value(name) = &field.attrs.search else {
+            return;
+        };
+        let Some(method) = def.methods.iter().rev().find(|method| &method.name == name) else {
+            return;
+        };
+        // Telling the ORM it cannot handle 'in' makes it retry with '='.
+        if method.signals_unsupported {
+            return;
+        }
+        let compared = &method.first_param_compared;
+        if compared
+            .iter()
+            .any(|(operator, _)| operator == "in" || operator == "not in")
+        {
+            return;
+        }
+        for (operator, at) in compared {
+            if !OLD_OPERATORS.contains(&operator.as_str()) {
+                continue;
+            }
+            self.push(
+                at,
+                Problem::SearchOperator {
+                    model: model.clone(),
+                    field: field.name.clone(),
+                    method: method.name.clone(),
+                },
+                Since::Upgrade,
+                Evidence {
+                    before: None,
+                    after: None,
+                    rule: Some(SEARCH_OPERATOR_RULE),
                 },
             );
         }

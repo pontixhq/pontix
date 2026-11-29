@@ -61,6 +61,9 @@ pub enum PtxCode {
     A101,
     /// A framework name or model method the module uses is deprecated.
     A102,
+    /// A field's search method waits for operators the target's ORM no
+    /// longer passes it.
+    A103,
     /// A record the module refers to by external id is gone.
     R601,
     /// A data file Odoo loads without demo data too refers to a record only
@@ -105,6 +108,7 @@ impl PtxCode {
             Self::P404 => "PTX-P404",
             Self::A101 => "PTX-A101",
             Self::A102 => "PTX-A102",
+            Self::A103 => "PTX-A103",
             Self::R601 => "PTX-R601",
             Self::R602 => "PTX-R602",
             Self::X301 => "PTX-X301",
@@ -125,6 +129,7 @@ impl PtxCode {
             | Self::P403
             | Self::P404
             | Self::A102
+            | Self::A103
             | Self::T802
             | Self::R602
             | Self::D902
@@ -138,7 +143,9 @@ impl PtxCode {
         match self {
             Self::D901 => Category::DataLoss,
             Self::D902 | Self::D903 => Category::DataRisk,
-            Self::F205 | Self::F206 | Self::P402 | Self::P403 | Self::P404 => Category::Behavior,
+            Self::F205 | Self::F206 | Self::P402 | Self::P403 | Self::P404 | Self::A103 => {
+                Category::Behavior
+            }
             Self::M003 => Category::Housekeeping,
             _ => Category::CodeBreak,
         }

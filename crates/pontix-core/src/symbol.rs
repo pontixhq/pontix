@@ -98,7 +98,7 @@ impl<T> Written<T> {
 }
 
 /// The field arguments that decide whether and how the field's values are
-/// stored, as one declaration writes them. A redefinition only writes the
+/// stored, and how it is searched, as one declaration writes them. A redefinition only writes the
 /// arguments it changes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FieldAttrs {
@@ -115,6 +115,8 @@ pub struct FieldAttrs {
     pub selection: Written<Vec<String>>,
     /// The keys `selection_add=` adds, in order.
     pub selection_add: Written<Vec<String>>,
+    /// `search=`, the method that implements searching on the field.
+    pub search: Written<String>,
 }
 
 /// The class from `odoo.models` a model class derives from, which decides
@@ -193,6 +195,15 @@ pub struct MethodDef {
     pub field_paths: Vec<FieldPaths>,
     /// The fields and models its body uses, where their model is certain.
     pub code_refs: Vec<CodeRef>,
+    /// The string literals its first parameter is compared with (`==`,
+    /// `!=`, `in`, `not in`), with where: what a search method expects as
+    /// its `operator`.
+    pub first_param_compared: Vec<(String, Location)>,
+    /// Whether its body returns `NotImplemented` or raises
+    /// `NotImplementedError` or a `UserError` (`ValidationError`,
+    /// `AccessError`, `MissingError`): how a search method tells the ORM it
+    /// does not handle an operator, so that the ORM tries another form.
+    pub signals_unsupported: bool,
     /// What the method does, as a fingerprint of its decorators, parameter
     /// names and defaults, and body. Formatting, comments, the docstring and
     /// type annotations do not count. Two definitions with the same

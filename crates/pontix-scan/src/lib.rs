@@ -257,6 +257,19 @@ pub enum Problem {
         /// The external id, as `module.xmlid`.
         xmlid: String,
     },
+    /// The method a field searches with compares its operator with forms
+    /// the target's ORM no longer passes (`'='`, `'!='`, `'<>'`), with none
+    /// it does (`'in'`, `'not in'`), and never returns `NotImplemented`,
+    /// which would make the ORM retry with the old form: a search on the
+    /// field takes the method's other branch or fails.
+    SearchOperator {
+        /// The model.
+        model: ModelName,
+        /// The field.
+        field: FieldName,
+        /// The method.
+        method: String,
+    },
     /// The manifest version is of another series than the target: Odoo
     /// treats the module as not installable, with only a log warning.
     ManifestVersion {
