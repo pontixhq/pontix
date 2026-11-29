@@ -38,9 +38,11 @@ pub enum PtxCode {
     M102,
     /// A model the module defines now also exists in core.
     M103,
-    /// A field the module refers to is gone.
+    /// A field the module refers to is gone. A low-confidence rename hint
+    /// may be attached.
     F201,
-    /// A field the module refers to is probably renamed.
+    /// A field the module refers to is probably renamed: a rename of high
+    /// or medium confidence.
     F202,
     /// A core field the module declares again has another type.
     F203,
@@ -64,6 +66,10 @@ pub enum PtxCode {
     /// A field's search method waits for operators the target's ORM no
     /// longer passes it.
     A103,
+    /// A key of the server configuration the module reads is no longer
+    /// declared by the target: `config["key"]` raises `KeyError`, and
+    /// `config.get("key")` gives its default.
+    A104,
     /// A web client module the module imports is gone.
     J101,
     /// A name the module imports from a web client module is no longer
@@ -122,6 +128,7 @@ impl PtxCode {
             Self::A101 => "PTX-A101",
             Self::A102 => "PTX-A102",
             Self::A103 => "PTX-A103",
+            Self::A104 => "PTX-A104",
             Self::J101 => "PTX-J101",
             Self::J102 => "PTX-J102",
             Self::J201 => "PTX-J201",

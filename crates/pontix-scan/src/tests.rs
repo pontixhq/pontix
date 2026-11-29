@@ -1856,3 +1856,156 @@ fn web_client_code_is_checked_against_each_version() {
         ]
     );
 }
+
+#[test]
+fn only_renames_of_high_or_medium_confidence_are_probable_renames() {
+    use pontix_core::{ChangeSet, Confidence, FieldName, PtxCode};
+
+    let gone = |field: &str, to: &str, confidence: Confidence, line: u32| Issue {
+        module: ModuleName::new("custom_sale"),
+        at: at("custom_sale/models/sale.py", line),
+        problem: Problem::FieldGone {
+            model: name("sale.order"),
+            field: FieldName::new(field),
+            path: field.to_string(),
+            how: PathUse::Code(CodeUse::Attribute),
+            renamed: Some(Renamed {
+                to: (name("sale.order"), FieldName::new(to)),
+                confidence,
+            }),
+        },
+        since: Since::Upgrade,
+        evidence: Evidence::default(),
+    };
+    let scan = Scan {
+        issues: vec![
+            gone("move_ids", "stock_move_ids", Confidence::High, 1),
+            gone("stock_move_ids", "move_ids", Confidence::Medium, 2),
+            gone("name", "inventory_name", Confidence::Low, 3),
+        ],
+        changes: ChangeSet {
+            source: OdooVersion::V18,
+            target: OdooVersion::V19,
+            changes: Vec::new(),
+            renames: Vec::new(),
+        },
+    };
+    let report = report(&scan);
+    let found: Vec<(PtxCode, &str, Option<Confidence>)> = report
+        .findings
+        .iter()
+        .map(|finding| {
+            (
+                finding.code,
+                finding.subject.as_str(),
+                finding.suggestion.as_ref().map(|it| it.confidence),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            // A low rename is a hint: the field is gone, the hint stays.
+            (PtxCode::F201, "sale.order.name", Some(Confidence::Low)),
+            (PtxCode::F202, "sale.order.move_ids", Some(Confidence::High)),
+            (
+                PtxCode::F202,
+                "sale.order.stock_move_ids",
+                Some(Confidence::Medium)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn configuration_keys_the_target_no_longer_declares_are_reported() {
+    use pontix_core::{PtxCode, Severity};
+
+    let config = |keys: &str| {
+        framework_of(&[
+            ("odoo/__init__.py", ""),
+            ("odoo/tools/__init__.py", "from .config import config\n"),
+            (
+                "odoo/tools/config.py",
+                &format!(
+                    "class configmanager:\n    def __init__(self):\n        self.options = {{{keys}}}\nconfig = configmanager()\n"
+                ),
+            ),
+        ])
+    };
+    let (_old, old) =
+        config("'demo': {}, 'root_path': None, 'without_demo': False, 'db_name': False");
+    let (_new, new) = config("'with_demo': False, 'db_name': []");
+    let key = |key: &str, how: CodeUse, line: u32| code_ref(CodeRoot::Config, &[key], how, line);
+    let code = |mut addons: Addons, framework: pontix_index::Framework| {
+        addons.framework = framework;
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.code_refs = vec![
+            key("root_path", CodeUse::ConfigItem, 80),
+            key("without_demo", CodeUse::ConfigGet, 81),
+            // Still declared.
+            key("db_name", CodeUse::ConfigItem, 82),
+            // Declared by neither: a key of the module's own.
+            key("my_module_url", CodeUse::ConfigGet, 83),
+            // Set by the module itself before it is read.
+            key("demo", CodeUse::ConfigSet, 84),
+            key("demo", CodeUse::ConfigItem, 85),
+        ];
+        custom.test_refs = vec![key("root_path", CodeUse::ConfigItem, 90)];
+        addons
+    };
+    let scan = scan(
+        &code(source(), old),
+        &code(target(), new),
+        &[ModuleName::new("custom_sale")],
+        &[],
+    );
+    let found: Vec<(u32, Problem)> = in_code(scan.issues.clone())
+        .into_iter()
+        .filter(|issue| matches!(issue.problem, Problem::ConfigKeyGone { .. }))
+        .map(|issue| (issue.at.line.get(), issue.problem))
+        .collect();
+    let gone = |key: &str, how: ConfigRead, in_tests: bool| Problem::ConfigKeyGone {
+        key: key.to_string(),
+        how,
+        in_tests,
+    };
+    assert_eq!(
+        found,
+        [
+            (80, gone("root_path", ConfigRead::Item, false)),
+            (81, gone("without_demo", ConfigRead::Get, false)),
+            (90, gone("root_path", ConfigRead::Item, true)),
+        ]
+    );
+    let findings: Vec<(PtxCode, Severity, String)> = report(&scan)
+        .findings
+        .into_iter()
+        .filter(|finding| finding.code == PtxCode::A104)
+        .map(|finding| (finding.code, finding.severity, finding.subject))
+        .collect();
+    assert_eq!(
+        findings,
+        [
+            (
+                PtxCode::A104,
+                Severity::Error,
+                "config['root_path']".to_string()
+            ),
+            (
+                PtxCode::A104,
+                Severity::Warning,
+                "config['root_path']".to_string()
+            ),
+            (
+                PtxCode::A104,
+                Severity::Warning,
+                "config['without_demo']".to_string()
+            ),
+        ]
+    );
+}

@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pontix_core::{
-    Basis, CodeUse, CoreBasis, Finding, ModuleName, OdooVersion, PtxCode, RefKind, Severity,
-    Suggestion,
+    Basis, CodeUse, Confidence, CoreBasis, Finding, ModuleName, OdooVersion, PtxCode, RefKind,
+    Severity, Suggestion,
 };
 
-use crate::{ApiUse, Issue, ModelUse, PathUse, Problem, Scan, Since};
+use crate::{ApiUse, ConfigRead, Issue, ModelUse, PathUse, Problem, Scan, Since};
 
 /// What Pontix does not check yet. A report always lists them, so that no
 /// finding never reads as safe.
@@ -162,6 +162,27 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 api_use(how)
             ),
         ),
+        Problem::ConfigKeyGone { key, how, in_tests } => {
+            let tests = if *in_tests { " in tests" } else { "" };
+            let (severity, message) = match how {
+                ConfigRead::Item => (
+                    in_tests.then_some(Severity::Warning),
+                    format!(
+                        "{target} no longer declares the configuration key '{key}': config['{key}']{tests} raises KeyError unless the configuration file sets it."
+                    ),
+                ),
+                ConfigRead::Get => (
+                    Some(Severity::Warning),
+                    format!(
+                        "{target} no longer declares the configuration key '{key}': config.get('{key}'){tests} gives its default unless the configuration file sets it, whatever Odoo is started with."
+                    ),
+                ),
+            };
+            Classified {
+                severity,
+                ..plain(PtxCode::A104, format!("config['{key}']"), message)
+            }
+        }
         Problem::ModelNameChanges { class, from, to } => plain(
             PtxCode::M004,
             class.clone(),
@@ -223,8 +244,13 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 confidence: renamed.confidence,
             }),
             severity: matches!(how, PathUse::Test(_)).then_some(Severity::Warning),
+            // A low rename is a hint, not a rename: the field is reported
+            // as gone, with the hint attached.
             ..plain(
-                if renamed.is_some() {
+                if renamed
+                    .as_ref()
+                    .is_some_and(|renamed| renamed.confidence > Confidence::Low)
+                {
                     PtxCode::F202
                 } else {
                     PtxCode::F201
@@ -526,6 +552,7 @@ fn code_use(how: CodeUse) -> &'static str {
         CodeUse::FieldString => "field name in a string",
         CodeUse::Call => "method call",
         CodeUse::Import => "import",
+        CodeUse::ConfigItem | CodeUse::ConfigGet | CodeUse::ConfigSet => "configuration key",
     }
 }
 

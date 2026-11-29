@@ -12,7 +12,7 @@ use pontix_index::{Lookup, Module};
 
 use super::{Checker, find_method_in};
 use crate::path::{Walk, lookup, reach, walk};
-use crate::{ApiUse, Evidence, ModelUse, PathUse, Problem, Since};
+use crate::{ApiUse, ConfigRead, Evidence, ModelUse, PathUse, Problem, Since};
 
 impl Checker<'_, '_, '_, '_> {
     /// What the module's functions, non-model classes and tests use.
@@ -36,6 +36,7 @@ impl Checker<'_, '_, '_, '_> {
             }
         };
         let start = match &found.root {
+            CodeRoot::Config => return self.config_key(found, in_tests),
             CodeRoot::Framework(name) => {
                 let how = match found.how {
                     CodeUse::Import => ApiUse::Import,
@@ -125,6 +126,43 @@ impl Checker<'_, '_, '_, '_> {
             };
             return self.push(at, problem, Since::Upgrade, evidence);
         }
+    }
+
+    /// A configuration key the code reads: reported when the source declares
+    /// it, the target does not, and the module does not set it itself.
+    fn config_key(&mut self, found: &CodeRef, in_tests: bool) {
+        let how = match found.how {
+            CodeUse::ConfigItem => ConfigRead::Item,
+            CodeUse::ConfigGet => ConfigRead::Get,
+            _ => return,
+        };
+        let Some(key) = found.path.first() else {
+            return;
+        };
+        if self.config_set.contains(key.as_str()) {
+            return;
+        }
+        let (source, target) = (
+            self.versions.source.framework,
+            self.versions.target.framework,
+        );
+        let Lookup::Found(before) = source.config_key(key) else {
+            return;
+        };
+        if target.config_key(key) != Lookup::Missing {
+            return;
+        }
+        let evidence = Evidence {
+            before: Some(before.location),
+            after: None,
+            rule: None,
+        };
+        let problem = Problem::ConfigKeyGone {
+            key: key.clone(),
+            how,
+            in_tests,
+        };
+        self.push(&found.location, problem, Since::Upgrade, evidence);
     }
 
     /// `records.method(...)` on records of `model`: reported when the method

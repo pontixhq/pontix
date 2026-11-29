@@ -31,6 +31,9 @@ pub struct FrameworkFile {
     pub classes: Vec<FrameworkClass>,
     /// Whether the file could be parsed at all.
     pub parsed: bool,
+    /// For `odoo.tools.config` only: the keys of the server configuration
+    /// it declares, with where, in source order.
+    pub config_keys: Vec<(String, Location)>,
 }
 
 /// A name a module binds.
@@ -113,6 +116,9 @@ pub fn parse_framework(file: &Path, source: &str, dotted: &str, package: bool) -
         },
     };
     reader.body(&parsed.syntax().body, &mut out);
+    if dotted == "odoo.tools.config" {
+        out.config_keys = super::config::config_keys(&reader.source, &parsed.syntax().body);
+    }
     out
 }
 

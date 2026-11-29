@@ -23,6 +23,9 @@ pub enum CodeRoot {
     /// A name of the Odoo framework, written in full, such as
     /// `odoo.tools.ormcache_context`. Its path is always empty.
     Framework(String),
+    /// `odoo.tools.config`, the server configuration. The path holds the
+    /// one key, written as a literal.
+    Config,
 }
 
 /// How the code uses the last field of a reference.
@@ -43,6 +46,14 @@ pub enum CodeUse {
     Call,
     /// Imports a framework name: `from odoo.tools import ormcache_context`.
     Import,
+    /// Reads a configuration key as an item, `config["key"]`: a `KeyError`
+    /// when the key is not there.
+    ConfigItem,
+    /// Reads a configuration key with `config.get("key", default)`: the
+    /// default when the key is not there.
+    ConfigGet,
+    /// Sets a configuration key, `config["key"] = value`.
+    ConfigSet,
 }
 
 /// A chain of fields Python code goes through, from a root whose model is

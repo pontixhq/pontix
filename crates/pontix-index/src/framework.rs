@@ -93,6 +93,31 @@ impl Framework {
         }
     }
 
+    /// A key of the server configuration, `odoo.tools.config`, as
+    /// `odoo/tools/config.py` declares it. Unknown when that file was not
+    /// read or declares no key at all.
+    pub fn config_key(&self, key: &str) -> Lookup {
+        let Some(package) = self.modules.get("odoo.tools.config") else {
+            return Lookup::Unknown;
+        };
+        if package.file.config_keys.is_empty() {
+            return Lookup::Unknown;
+        }
+        match package
+            .file
+            .config_keys
+            .iter()
+            .find(|(known, _)| known == key)
+        {
+            Some((_, location)) => Lookup::Found(Api {
+                location: location.clone(),
+                deprecated: None,
+                module: false,
+            }),
+            None => Lookup::Missing,
+        }
+    }
+
     /// A method or attribute every model inherits from `BaseModel`.
     pub fn base_model(&self, name: &str) -> Option<&Api> {
         self.base_model.get(name)
@@ -435,5 +460,27 @@ mod tests {
             Framework::default().field_parameter("Char", "size"),
             Lookup::Unknown
         );
+    }
+
+    #[test]
+    fn configuration_keys_come_from_config_py_only() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = dir.path();
+        write(root, "odoo/__init__.py", "");
+        write(
+            root,
+            "odoo/tools/__init__.py",
+            "from .config import config\n",
+        );
+        let found = framework(root);
+        assert_eq!(found.config_key("db_name"), Lookup::Unknown, "no config.py");
+        write(
+            root,
+            "odoo/tools/config.py",
+            "class configmanager:\n    def _build_cli(self):\n        group.add_option('-d', '--database', dest='db_name')\nconfig = configmanager()\n",
+        );
+        let found = framework(root);
+        assert!(matches!(found.config_key("db_name"), Lookup::Found(_)));
+        assert_eq!(found.config_key("demo"), Lookup::Missing);
     }
 }

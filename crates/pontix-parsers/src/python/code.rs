@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use pontix_core::{CodeRef, CodeRoot, CodeUse, ModelName};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
 use ruff_python_ast::{
-    Comprehension, Expr, ExprAttribute, ExprCall, ExprLambda, Operator, Stmt, StmtClassDef,
-    StmtFunctionDef,
+    Comprehension, Expr, ExprAttribute, ExprCall, ExprContext, ExprLambda, Operator, Stmt,
+    StmtClassDef, StmtFunctionDef,
 };
 use ruff_text_size::{Ranged, TextSize};
 
@@ -405,6 +405,41 @@ pub(super) fn refs(
     code.out.into_iter().map(|(_, found)| found).collect()
 }
 
+/// The configuration keys statements at module level use, as in
+/// `if not config.get("without_demo"):` in an `__init__.py`. Functions and
+/// classes are read on their own.
+pub(super) fn module_config(
+    source: &SourceFile<'_>,
+    body: &[Stmt],
+    aliases: &Aliases,
+) -> Vec<CodeRef> {
+    let context = Context {
+        owner: Owner::Function,
+        aliases,
+        helpers: &NO_HELPERS,
+    };
+    let mut code = Code::bare(source, context);
+    code.bind_body(body);
+    for stmt in body {
+        if !matches!(stmt, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
+            code.visit_stmt(stmt);
+        }
+    }
+    code.out.sort_by_key(|(at, _)| *at);
+    code.out
+        .into_iter()
+        .map(|(_, found)| found)
+        .filter(|found| found.root == CodeRoot::Config)
+        .collect()
+}
+
+/// Whether a framework name is the server configuration: the
+/// `configmanager` instance, `odoo.tools.config`, or its `options`.
+fn is_config(full: &str) -> bool {
+    let full = full.strip_suffix(".options").unwrap_or(full);
+    matches!(full, "odoo.tools.config" | "odoo.tools.config.config")
+}
+
 /// The attributes the methods of a non-model class assign on their receiver,
 /// typed in source order, so `setUpClass` can build on attributes it
 /// assigned before.
@@ -498,6 +533,21 @@ impl<'a, 's> Code<'a, 's> {
             scopes: Vec::new(),
             helpers: context.helpers,
             dict_vars,
+            out: Vec::new(),
+        }
+    }
+
+    /// A reader for code outside any function: no receiver, no values dicts.
+    fn bare(source: &'a SourceFile<'s>, context: Context<'a>) -> Self {
+        Self {
+            source,
+            owner: context.owner,
+            aliases: context.aliases,
+            receiver: None,
+            vars: HashMap::new(),
+            scopes: Vec::new(),
+            helpers: context.helpers,
+            dict_vars: HashMap::new(),
             out: Vec::new(),
         }
     }
@@ -764,15 +814,27 @@ impl<'a, 's> Code<'a, 's> {
                 self.expr(&attribute.value, continues);
             }
             Expr::Subscript(subscript) => {
-                if let Some(Ty::Env) = self.ty(&subscript.value)
-                    && let Some(model) = model_name(&subscript.slice)
-                {
-                    self.emit(
-                        CodeRoot::Model(model),
-                        Vec::new(),
-                        CodeUse::Attribute,
-                        expr.start(),
-                    );
+                match self.ty(&subscript.value) {
+                    Some(Ty::Env) => {
+                        if let Some(model) = model_name(&subscript.slice) {
+                            self.emit(
+                                CodeRoot::Model(model),
+                                Vec::new(),
+                                CodeUse::Attribute,
+                                expr.start(),
+                            );
+                        }
+                    }
+                    Some(Ty::Framework(full)) if is_config(&full) => {
+                        if let Some(key) = literal(&subscript.slice) {
+                            let how = match subscript.ctx {
+                                ExprContext::Load => CodeUse::ConfigItem,
+                                _ => CodeUse::ConfigSet,
+                            };
+                            self.emit(CodeRoot::Config, vec![key.to_string()], how, expr.start());
+                        }
+                    }
+                    _ => {}
                 }
                 let keeps = matches!(self.ty(expr), Some(Ty::Records(..)));
                 self.expr(&subscript.value, chained && keeps);
@@ -803,6 +865,18 @@ impl<'a, 's> Code<'a, 's> {
         {
             let root = CodeRoot::Framework(format!("{full}.{method}"));
             self.emit(root, Vec::new(), CodeUse::Attribute, func.start());
+        }
+        if let Some(Ty::Framework(full)) = &receiver
+            && is_config(full)
+            && method == "get"
+            && let Some(key) = call.arguments.args.first().and_then(literal)
+        {
+            self.emit(
+                CodeRoot::Config,
+                vec![key.to_string()],
+                CodeUse::ConfigGet,
+                expr.start(),
+            );
         }
         if let Some(Ty::Records(root, path)) = &receiver {
             // `records.env(...)` calls the environment, not a method.
@@ -1133,6 +1207,7 @@ mod tests {
                     CodeRoot::Model(model) => model.to_string(),
                     CodeRoot::Xmlid(xmlid) => format!("ref({xmlid})"),
                     CodeRoot::Framework(name) => name.clone(),
+                    CodeRoot::Config => "config".to_string(),
                 };
                 let how = match r.how {
                     CodeUse::Attribute => "attr",
@@ -1141,6 +1216,9 @@ mod tests {
                     CodeUse::FieldString => "string",
                     CodeUse::Call => "call",
                     CodeUse::Import => "import",
+                    CodeUse::ConfigItem => "item",
+                    CodeUse::ConfigGet => "get",
+                    CodeUse::ConfigSet => "set",
                 };
                 format!("{root}:{} {how} {}", r.path.join("."), r.location.line)
             })
@@ -1378,6 +1456,43 @@ mod tests {
                 "odoo.tools.ormcache_context: attr 6",
                 "odoo.osv.expression.AND: attr 8",
                 "self:read_group call 9",
+            ]
+        );
+    }
+
+    #[test]
+    fn configuration_keys_are_read_as_items_with_get_and_at_module_level() {
+        let file = parse_python(
+            Path::new("models/__init__.py"),
+            &[
+                "from odoo import tools",
+                "from odoo.tools import config",
+                "from odoo.tools.config import config as cfg",
+                "if not config.get('without_demo'):",
+                "    pass",
+                "def hook(env):",
+                "    path = tools.config['root_path']",
+                "    lang = cfg.options.get('language', 'en_US')",
+                "    config['my_own_key'] = True",
+                "    tools.config.get(name)",
+                "    other = {}",
+                "    other['demo']",
+            ]
+            .join("\n"),
+        );
+        let config: Vec<CodeRef> = file
+            .code_refs
+            .iter()
+            .filter(|found| found.root == CodeRoot::Config)
+            .cloned()
+            .collect();
+        assert_eq!(
+            show_all(&config),
+            [
+                "config:without_demo get 4",
+                "config:root_path item 7",
+                "config:language get 8",
+                "config:my_own_key set 9",
             ]
         );
     }

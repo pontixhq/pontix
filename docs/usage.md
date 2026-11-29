@@ -137,7 +137,8 @@ sale_mrp_bom
   Odoo rule it comes from; and, when Pontix can tell, a `suggestion` with
   its confidence (`high`, `medium`, `low`). `low` is a hint, not a rename:
   a name with a word added (`name` and `inventory_name`) or the only field
-  of the same shape left.
+  of the same shape left. A field with only a `low` hint stays `PTX-F201`
+  (gone); `PTX-F202` (probably renamed) needs `high` or `medium`.
 - **Severity**: `ERROR` breaks install, loading or a code path;
   `WARN` needs a look and may break; `INFO` is worth knowing. A problem
   that was already there before the upgrade is `INFO`: the upgrade did
@@ -231,8 +232,8 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-M101 | error | A model the module uses is gone. |
 | PTX-M102 | error | A model the module uses is probably merged or renamed (with a suggestion). |
 | PTX-M103 | error | A model the module defines now also exists in core. |
-| PTX-F201 | error | A field the module refers to is gone. |
-| PTX-F202 | error | A field the module refers to is probably renamed (with a suggestion). |
+| PTX-F201 | error | A field the module refers to is gone (a `low` rename hint may be attached). |
+| PTX-F202 | error | A field the module refers to is probably renamed (a `high` or `medium` suggestion). |
 | PTX-F203 | error | A core field the module declares again has another type. |
 | PTX-F205 | warning | A core field the module declares again is gone from core: it is now a field of its own. |
 | PTX-F206 | warning | A field is declared with a parameter its field class no longer knows (`auto_join` in 19.0): Odoo ignores it, with a warning. |
@@ -243,6 +244,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone. |
 | PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target. |
 | PTX-A103 | warning | A field's `search=` method waits for `'='`, `'!='` or `'<>'`, handles neither `'in'` nor `'not in'`, and never returns `NotImplemented`: Odoo 19 normalizes conditions before calling it, so the search takes another branch or fails. |
+| PTX-A104 | error | A server configuration key the module reads is no longer declared by the target (`config['demo']`, `config['root_path']`): `config[...]` raises `KeyError`; `config.get(...)` (a warning) silently gives its default. |
 | PTX-J101 | error | A web client module the module imports (`@web/...`) is gone: the module's JavaScript fails to load. |
 | PTX-J102 | error | A name the module imports is no longer exported by its web client module: it is `undefined`. |
 | PTX-J201 | error | An OWL template the module inherits (`t-inherit`) is gone. |
@@ -272,7 +274,12 @@ The severity is the one a finding gets when the upgrade causes it.
   and `Command`s, also when a local name holds them (`vals = {...}`,
   `vals.update(...)`, `vals["key"] = ...`) or a method of the same class
   returns them (`create(self._prepare_values())`); framework imports and calls (`odoo.fields.first`,
-  `odoo.osv`, `BaseModel` methods), against the framework of each version.
+  `odoo.osv`, `BaseModel` methods), against the framework of each version;
+  and the server configuration keys the code reads (`config["key"]`,
+  `config.get("key")`, also at module level), against the keys
+  `odoo/tools/config.py` declares in each version. A key only your
+  configuration file adds, or one your module sets itself, is never
+  reported.
 - **XML and CSV data**: records and their fields, external ids (`ref`,
   `eval`, `groups`, `%(...)d`, `:id` and `/id` columns of CSV files such
   as `ir.model.access.csv`), view fields, the fields that view

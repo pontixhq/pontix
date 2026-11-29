@@ -5,6 +5,7 @@
 //! carrying the source text exactly as written.
 
 mod code;
+mod config;
 mod field;
 pub mod framework;
 mod method;
@@ -119,6 +120,9 @@ pub fn parse_python_with(file: &Path, source: &str, read_code: bool) -> PythonFi
                 let (aliases, imports) = code::aliases(&reader.source, &parsed.syntax().body);
                 reader.aliases = aliases;
                 reader.out.code_refs.extend(imports);
+                let config =
+                    code::module_config(&reader.source, &parsed.syntax().body, &reader.aliases);
+                reader.out.code_refs.extend(config);
             }
             for stmt in &parsed.syntax().body {
                 match stmt {

@@ -398,6 +398,26 @@ pub enum Problem {
         /// How the module uses it.
         how: ApiUse,
     },
+    /// A key of the server configuration, `odoo.tools.config`, that the
+    /// module reads and the source version declares, and the target no
+    /// longer does.
+    ConfigKeyGone {
+        /// The key, such as `without_demo`.
+        key: String,
+        /// How the module reads it.
+        how: ConfigRead,
+        /// Whether it is read in the module's tests.
+        in_tests: bool,
+    },
+}
+
+/// How a module reads a configuration key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConfigRead {
+    /// `config["key"]`: a `KeyError` when the key is not there.
+    Item,
+    /// `config.get("key", default)`: the default when the key is not there.
+    Get,
 }
 
 /// How a module uses a framework name or a method of a model.

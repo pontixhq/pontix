@@ -7,8 +7,9 @@ use std::path::PathBuf;
 
 use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
-    ApiDecorator, ChangeSet, DiagnosticKind, Element, FieldDef, FieldName, Location, MethodDef,
-    ModelDef, ModelKind, ModelName, ModuleName, Record, RefKind, Rename, View, Written, XmlRef,
+    ApiDecorator, ChangeSet, CodeRoot, CodeUse, DiagnosticKind, Element, FieldDef, FieldName,
+    Location, MethodDef, ModelDef, ModelKind, ModelName, ModuleName, Record, RefKind, Rename, View,
+    Written, XmlRef,
 };
 use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
@@ -158,6 +159,7 @@ pub(crate) fn check(versions: &Versions<'_, '_, '_>) -> Vec<Issue> {
             scope,
             issues: &mut issues,
             in_data_file: false,
+            config_set: config_set(module),
         };
         for def in &module.models {
             checker.class(def);
@@ -168,6 +170,24 @@ pub(crate) fn check(versions: &Versions<'_, '_, '_>) -> Vec<Issue> {
         checker.code(module);
     }
     issues
+}
+
+/// The configuration keys the module's code and tests set,
+/// `config["key"] = value`.
+fn config_set(module: &Module) -> BTreeSet<&str> {
+    let methods = module
+        .models
+        .iter()
+        .flat_map(|def| &def.methods)
+        .flat_map(|method| &method.code_refs);
+    module
+        .code_refs
+        .iter()
+        .chain(&module.test_refs)
+        .chain(methods)
+        .filter(|found| found.root == CodeRoot::Config && found.how == CodeUse::ConfigSet)
+        .filter_map(|found| found.path.first().map(String::as_str))
+        .collect()
 }
 
 /// `None` stands for every module.
@@ -256,6 +276,9 @@ struct Checker<'c, 's, 'i, 'a> {
     /// Whether the references looked at are those of a data file Odoo
     /// loads into every database, with demo data or without.
     in_data_file: bool,
+    /// The configuration keys the module sets itself: reading them does not
+    /// depend on Odoo declaring them.
+    config_set: BTreeSet<&'c str>,
 }
 
 impl Checker<'_, '_, '_, '_> {
