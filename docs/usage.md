@@ -10,6 +10,7 @@ Supported upgrade: **Odoo 18.0 → 19.0**.
 
 - [What you need](#what-you-need)
 - [Running a plan](#running-a-plan)
+- [Paths and shells](#paths-and-shells)
 - [Which modules are checked](#which-modules-are-checked)
 - [Third-party dependencies](#third-party-dependencies)
 - [Reading the text report](#reading-the-text-report)
@@ -22,12 +23,27 @@ Supported upgrade: **Odoo 18.0 → 19.0**.
 
 ## What you need
 
-1. **The `pontix` binary.** From a checkout of this repository:
+1. **The `pontix` binary.** There are no prebuilt binaries yet: build it
+   from a checkout of this repository with Rust 1.98 or newer.
+
+   - Linux and macOS: install Rust with [rustup](https://rustup.rs)
+     (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`).
+     macOS also needs the command line tools: `xcode-select --install`.
+   - Windows: run `rustup-init.exe` from [rustup.rs](https://rustup.rs)
+     and let it install the Visual Studio C++ build tools it asks for.
+
+   Then, in the checkout, in any terminal:
 
    ```sh
-   cargo build --release
-   # target/release/pontix
+   cargo install --path crates/pontix-cli --locked
+   pontix --version
    ```
+
+   `cargo install` puts `pontix` in `~/.cargo/bin` (on Windows
+   `%USERPROFILE%\.cargo\bin`), which rustup adds to your `PATH`; open a
+   new terminal if `pontix` is not found. Pontix is a command line tool:
+   run it from a terminal. Double-clicking `pontix.exe` only opens a
+   window that closes at once.
 
 2. **The Odoo source of both versions**: folders with `odoo/release.py`,
    such as clones of `odoo/odoo` on branches `18.0` and `19.0`. Pontix
@@ -38,6 +54,10 @@ Supported upgrade: **Odoo 18.0 → 19.0**.
    git clone --depth 1 -b 18.0 https://github.com/odoo/odoo ~/odoo/18.0
    git clone --depth 1 -b 19.0 https://github.com/odoo/odoo ~/odoo/19.0
    ```
+
+   On Windows, write `$HOME` (PowerShell) or `%USERPROFILE%` (cmd)
+   instead of `~` for `git`: PowerShell and cmd pass `~` to it as
+   written, and `git` makes a folder named `~` in the current folder.
 
    If you use Odoo Enterprise, add its folder as a `--deps` /
    `--deps-to` pair (see below), so that the enterprise modules your
@@ -70,6 +90,68 @@ pontix plan --from 18.0 --to 19.0 \
 
 Pontix prints `pontix: checking N module(s) ...` on stderr, then the
 report. Colors are used on a terminal only; `NO_COLOR` turns them off.
+
+## Paths and shells
+
+The same command works in every shell; only how a long command is split
+over lines differs.
+
+Linux and macOS (bash, zsh), and Git Bash or WSL on Windows:
+
+```sh
+pontix plan --from 18.0 --to 19.0 \
+  --core-from ~/odoo/18.0 --core-to ~/odoo/19.0 \
+  --addons ~/client/custom
+```
+
+Windows PowerShell:
+
+```powershell
+pontix plan --from 18.0 --to 19.0 `
+  --core-from ~/odoo/18.0 --core-to ~/odoo/19.0 `
+  --addons ~/client/custom
+```
+
+Windows cmd:
+
+```bat
+pontix plan --from 18.0 --to 19.0 ^
+  --core-from %USERPROFILE%\odoo\18.0 --core-to %USERPROFILE%\odoo\19.0 ^
+  --addons %USERPROFILE%\client\custom
+```
+
+- **`~` is your home folder** at the start of any path option
+  (`--core-from`, `--core-to`, `--addons`, `--deps`, `--deps-to`,
+  `--output`), in every shell: Pontix expands it itself, because
+  PowerShell on Windows and cmd pass it on unchanged, and bash and zsh do
+  not expand it after `=` (`--addons=~/custom`). `~/x` and `~\x` both work; `~name`
+  (another user's home) is not expanded.
+- **Relative paths** are taken from the folder you run Pontix in.
+- **On Windows**, `/` and `\` both work, and so do drive paths
+  (`D:\odoo\18.0`). Quote a path with spaces: `--addons "D:\Client
+  Modules"`. Leave out a trailing `\` inside quotes: `"D:\Client
+  Modules\"` can swallow the closing quote.
+- **Line breaks** in a long command: `\` in bash and zsh, a backtick in
+  PowerShell, `^` in cmd. Each must be the last character of its line,
+  with no space after it. Or write the command on one line.
+- **Repeat an option** for several folders (`--addons a --addons b`);
+  `--modules` takes names separated by commas, without spaces
+  (`--modules sale_custom,stock_custom`).
+- **WSL**: Windows drives are under `/mnt/c`, `/mnt/d`. Pontix reads
+  them, but more slowly than files kept inside WSL.
+
+If Pontix says a folder `is not an Odoo source tree`, the folder you gave
+has no `odoo/release.py`. Check the path it printed (with `~` already
+expanded):
+
+```sh
+ls ~/odoo/18.0/odoo/release.py                          # bash, zsh
+Test-Path ~/odoo/18.0/odoo/release.py                   # PowerShell: True
+dir %USERPROFILE%\odoo\18.0\odoo\release.py             # cmd
+```
+
+A clone one level deeper than expected (`18.0/odoo/odoo/release.py`)
+means the path should name the inner folder.
 
 ## Which modules are checked
 

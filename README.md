@@ -20,6 +20,18 @@ source.
 
 Apache-2.0 crates never depend on FSL crates.
 
+## Install
+
+No prebuilt binaries yet. With [Rust](https://rustup.rs) 1.98 or newer:
+
+```sh
+cargo install --path crates/pontix-cli --locked
+```
+
+Linux, macOS and Windows (PowerShell, cmd) are covered in
+[docs/usage.md](docs/usage.md#what-you-need), with how to write paths in
+each shell.
+
 ## Usage
 
 `pontix plan` checks custom modules for an upgrade to the next Odoo version.
