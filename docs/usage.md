@@ -182,7 +182,7 @@ sale_mrp_bom
     }
   ],
   "notices": [{ "module": "...", "message": "..." }],
-  "not_covered": ["js", "qweb_outside_reports", "untyped_python"]
+  "not_covered": ["js_logic", "qweb_outside_reports", "untyped_python"]
 }
 ```
 
@@ -241,6 +241,11 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone. |
 | PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target. |
 | PTX-A103 | warning | A field's `search=` method waits for `'='`, `'!='` or `'<>'`, handles neither `'in'` nor `'not in'`, and never returns `NotImplemented`: Odoo 19 normalizes conditions before calling it, so the search takes another branch or fails. |
+| PTX-J101 | error | A web client module the module imports (`@web/...`) is gone: the module's JavaScript fails to load. |
+| PTX-J102 | error | A name the module imports is no longer exported by its web client module: it is `undefined`. |
+| PTX-J201 | error | An OWL template the module inherits (`t-inherit`) is gone. |
+| PTX-J202 | error | An XPath or locator of an inheriting OWL template finds nothing in the template it inherits, as the target builds it. |
+| PTX-J301 | warning | A member a `patch()` overrides is gone from the class it patches: the patch adds it, and the web client never calls it. |
 | PTX-R601 | error | A record the module refers to by external id is gone. |
 | PTX-R602 | warning | A data file loaded without demo data refers to a record only demo data creates: installing on a database without demo data fails. |
 | PTX-X301 | error | An inheriting view's XPath or locator (`<field>`, `<button name>`, ...) finds nothing in the view it inherits, as the target version makes it. |
@@ -281,6 +286,14 @@ The severity is the one a finding gets when the upgrade causes it.
   read in `t-field`, `t-esc`, `t-out`, `t-if`, `t-value`, `t-att-*` and
   `t-attf-*`. A variable it cannot type, such as one a method returns,
   is left alone.
+- **Web client** (`static/src`): the modules each ES module imports
+  (`@module/path`, resolved as Odoo's loader does: `path.js` or
+  `path/index.js`) and the names it imports from them, following
+  `export ... from` and `export *`; the members each `patch()` overrides,
+  followed through the class and the classes it extends, to OWL's
+  `Component`; and the templates each static template inherits
+  (`t-inherit`), with its XPaths and locators against the template as
+  the web client builds it. JavaScript is parsed, never run.
 - **Tests**: what they use from core, demo data they rely on, records
   they `env.ref`.
 - **Data**: what the upgrade does to stored columns, tables and selection
@@ -295,7 +308,9 @@ than guess: precision comes first.
 - **One upgrade step**: 18.0 → 19.0 only. Several steps (17.0 → 19.0) and
   20.0 are not supported yet.
 - **Not checked yet** (also listed in every report):
-  - JavaScript and OWL: imports, `patch()`, OWL template inheritance.
+  - What web client code does: method bodies, services, component props,
+    legacy `odoo.define` modules, and classes Pontix cannot follow to
+    their root (such as one extending a mixin call).
   - QWeb outside reports (website pages, portal, mail templates), and
     report variables whose model Pontix cannot tell (values a method
     returns, `t-call` with a dynamic name).

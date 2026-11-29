@@ -104,7 +104,7 @@ fn reports_findings_as_text_with_relative_paths() {
     );
     assert_eq!(text.matches("PTX-M003").count(), 1, "{text}");
     assert!(
-        text.contains("Not checked: js, qweb outside reports, untyped python."),
+        text.contains("Not checked: js logic, qweb outside reports, untyped python."),
         "{text}"
     );
     let root = trees.dir.path().to_string_lossy().into_owned();

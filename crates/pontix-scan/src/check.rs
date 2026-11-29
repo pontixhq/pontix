@@ -10,6 +10,7 @@ use pontix_core::{
     ApiDecorator, ChangeSet, DiagnosticKind, Element, FieldDef, FieldName, Location, MethodDef,
     ModelDef, ModelKind, ModelName, ModuleName, Record, RefKind, Rename, View, Written, XmlRef,
 };
+use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
 use pontix_index::views::{self, Located, Views};
 use pontix_index::{Framework, Installation, Lookup, Module};
@@ -17,6 +18,7 @@ use pontix_index::{Framework, Installation, Lookup, Module};
 use crate::path::{Scope, Walk, lookup, walk};
 
 mod code;
+mod js;
 mod qweb;
 use crate::{Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since};
 
@@ -51,6 +53,8 @@ pub(crate) struct Side<'i, 'a> {
     framework: &'a Framework,
     /// Every view, the upgraded modules' included.
     views: Views<'a>,
+    /// The web client code, the upgraded modules' included.
+    assets: Assets<'a>,
 }
 
 impl<'i, 'a> Side<'i, 'a> {
@@ -68,6 +72,7 @@ impl<'i, 'a> Side<'i, 'a> {
             xmlids: registry::xmlids(full),
             framework,
             views: Views::new(full),
+            assets: Assets::new(full),
         }
     }
 }
@@ -159,6 +164,7 @@ pub(crate) fn check(versions: &Versions<'_, '_, '_>) -> Vec<Issue> {
         }
         checker.data(module);
         checker.qweb(module);
+        checker.js(module);
         checker.code(module);
     }
     issues

@@ -13,7 +13,10 @@ use crate::{ApiUse, Issue, ModelUse, PathUse, Problem, Scan, Since};
 /// What Pontix does not check yet. A report always lists them, so that no
 /// finding never reads as safe.
 pub const NOT_COVERED: &[&str] = &[
-    "js",
+    // What web client code does: method bodies, services, props, legacy
+    // `odoo.define` modules. Imports, patched members and inherited OWL
+    // templates are checked.
+    "js_logic",
     // QWeb outside reports (website pages, mail templates, portal), and
     // report variables Pontix cannot type.
     "qweb_outside_reports",
@@ -352,6 +355,55 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 "Data file refers to record {xmlid}, which only demo data creates: installing on a {target} database without demo data fails."
             ),
         ),
+        Problem::JsModuleGone { specifier } => plain(
+            PtxCode::J101,
+            specifier.clone(),
+            format!(
+                "Web client module {specifier} does not exist in {target}: the module's JavaScript fails to load."
+            ),
+        ),
+        Problem::JsExportGone { specifier, name } => plain(
+            PtxCode::J102,
+            format!("{specifier} {name}"),
+            format!("{specifier} no longer exports {name} in {target}: the import is undefined."),
+        ),
+        Problem::TemplateGone { template } => plain(
+            PtxCode::J201,
+            template.clone(),
+            format!(
+                "OWL template {template} does not exist in {target}: the web client cannot build the templates inheriting it."
+            ),
+        ),
+        Problem::TemplateTargetGone {
+            template,
+            spec,
+            xpath,
+        } => plain(
+            PtxCode::J202,
+            format!("{template} {spec}"),
+            format!(
+                "{} {spec} finds nothing in OWL template {template} as {target} has it: the web client cannot build the inheriting template.",
+                if *xpath { "XPath" } else { "Locator" }
+            ),
+        ),
+        Problem::PatchedMemberGone {
+            class,
+            member,
+            prototype,
+        } => {
+            let owner = if *prototype {
+                format!("{class}.prototype")
+            } else {
+                class.clone()
+            };
+            plain(
+                PtxCode::J301,
+                format!("{owner}.{member}"),
+                format!(
+                    "The patch of {owner} overrides {member}, which {class} no longer has in {target}: the patch adds it, and the web client never calls it."
+                ),
+            )
+        }
         Problem::SearchOperator {
             model,
             field,

@@ -1720,3 +1720,139 @@ fn search_methods_that_wait_for_operators_the_target_no_longer_passes_are_warnin
     assert!(matches!(finding.basis, pontix_core::Basis::Rule(_)));
     assert_eq!(finding.locations.len(), 2);
 }
+
+#[test]
+fn web_client_code_is_checked_against_each_version() {
+    use pontix_core::{OdooVersion, PtxCode};
+
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let write = |relative: &str, content: &str| {
+        let path = dir.path().join(relative);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("directories");
+        std::fs::write(path, content).expect("a file");
+    };
+    let manifest = |version: &str, depends: &str| {
+        format!("{{'name': 'M', 'version': '{version}.1.0', 'depends': [{depends}]}}")
+    };
+    for (version, list) in [("18.0", "18"), ("19.0", "19")] {
+        write(
+            &format!("core{list}/base/__manifest__.py"),
+            &manifest(version, ""),
+        );
+        write(
+            &format!("core{list}/web/__manifest__.py"),
+            &manifest(version, "'base'"),
+        );
+    }
+    // 18.0: a hooks module, a list controller with a parent, two templates.
+    write(
+        "core18/web/static/src/core/hooks.js",
+        "export function useThing() {}\nexport function useGone() {}",
+    );
+    write("core18/web/static/src/core/old.js", "export const old = 1;");
+    write(
+        "core18/web/static/src/views/base.js",
+        "export class BaseController {\n    onSave() {}\n}",
+    );
+    write(
+        "core18/web/static/src/views/list.js",
+        "import { BaseController } from \"@web/views/base\";\n\
+         export class ListController extends BaseController {\n    duplicate() {}\n    keep() {}\n}",
+    );
+    write(
+        "core18/web/static/src/views/list.xml",
+        "<templates><t t-name=\"web.List\"><div class=\"o_buttons\"><button class=\"o_save\"/></div></t>\
+         <t t-name=\"web.Gone\"><div/></t></templates>",
+    );
+    // 19.0: useGone, old.js, duplicate(), onSave(), web.Gone and the save
+    // button are gone.
+    write(
+        "core19/web/static/src/core/hooks.js",
+        "export function useThing() {}",
+    );
+    write(
+        "core19/web/static/src/views/base.js",
+        "export class BaseController {}",
+    );
+    write(
+        "core19/web/static/src/views/list.js",
+        "import { BaseController } from \"@web/views/base\";\n\
+         export class ListController extends BaseController {\n    keep() {}\n}",
+    );
+    write(
+        "core19/web/static/src/views/list.xml",
+        "<templates><t t-name=\"web.List\"><div class=\"o_buttons\"/></t></templates>",
+    );
+    write(
+        "custom/custom_web/__manifest__.py",
+        &manifest("18.0", "'web'"),
+    );
+    write(
+        "custom/custom_web/static/src/list_patch.js",
+        "import { patch } from \"@web/core/utils/patch\";\n\
+         import { useThing, useGone } from \"@web/core/hooks\";\n\
+         import { old } from \"@web/core/old\";\n\
+         import { ListController } from \"@web/views/list\";\n\
+         patch(ListController.prototype, {\n    duplicate() {},\n    keep() {},\n    onSave() {},\n    mine() {},\n});",
+    );
+    write(
+        "custom/custom_web/static/src/list.xml",
+        "<templates>\n\
+         <t t-inherit=\"web.List\" t-inherit-mode=\"extension\">\n\
+         <xpath expr=\"//button[hasclass('o_save')]\" position=\"replace\"/>\n\
+         </t>\n\
+         <t t-name=\"custom_web.Other\" t-inherit=\"web.Gone\"><xpath expr=\"//div\" position=\"inside\"/></t>\n\
+         <t t-inherit=\"web.List\" t-inherit-mode=\"extension\">\n\
+         <xpath expr=\"//span\" position=\"inside\"/>\n\
+         </t>\n\
+         </templates>",
+    );
+    let source = pontix_index::scan(
+        &[dir.path().join("core18"), dir.path().join("custom")],
+        OdooVersion::V18,
+    );
+    let target = pontix_index::scan(
+        &[dir.path().join("core19"), dir.path().join("custom")],
+        OdooVersion::V19,
+    );
+    let scan = scan(&source, &target, &[ModuleName::new("custom_web")], &[]);
+    let report = report(&scan);
+    let mut found: Vec<(PtxCode, String, u32)> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code.as_str().starts_with("PTX-J"))
+        .map(|finding| {
+            (
+                finding.code,
+                finding.subject.clone(),
+                finding.locations[0].line.get(),
+            )
+        })
+        .collect();
+    found.sort();
+    // `useThing`, `keep()` and `mine()` (no override) are fine, and the
+    // `//span` XPath already found nothing in 18.0.
+    assert_eq!(
+        found,
+        [
+            (PtxCode::J101, "@web/core/old".to_string(), 3),
+            (PtxCode::J102, "@web/core/hooks useGone".to_string(), 2),
+            (PtxCode::J201, "web.Gone".to_string(), 5),
+            (
+                PtxCode::J202,
+                "web.List //button[hasclass('o_save')]".to_string(),
+                3
+            ),
+            (
+                PtxCode::J301,
+                "ListController.prototype.duplicate".to_string(),
+                6
+            ),
+            (
+                PtxCode::J301,
+                "ListController.prototype.onSave".to_string(),
+                8
+            ),
+        ]
+    );
+}

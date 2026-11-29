@@ -64,6 +64,19 @@ pub enum PtxCode {
     /// A field's search method waits for operators the target's ORM no
     /// longer passes it.
     A103,
+    /// A web client module the module imports is gone.
+    J101,
+    /// A name the module imports from a web client module is no longer
+    /// exported by it.
+    J102,
+    /// An OWL template the module inherits is gone.
+    J201,
+    /// An XPath or locator of an inheriting OWL template finds nothing in
+    /// the template it inherits.
+    J202,
+    /// A member a `patch()` of the module overrides is gone from the class
+    /// it patches: the patch adds it, and the web client never calls it.
+    J301,
     /// A record the module refers to by external id is gone.
     R601,
     /// A data file Odoo loads without demo data too refers to a record only
@@ -109,6 +122,11 @@ impl PtxCode {
             Self::A101 => "PTX-A101",
             Self::A102 => "PTX-A102",
             Self::A103 => "PTX-A103",
+            Self::J101 => "PTX-J101",
+            Self::J102 => "PTX-J102",
+            Self::J201 => "PTX-J201",
+            Self::J202 => "PTX-J202",
+            Self::J301 => "PTX-J301",
             Self::R601 => "PTX-R601",
             Self::R602 => "PTX-R602",
             Self::X301 => "PTX-X301",
@@ -130,6 +148,7 @@ impl PtxCode {
             | Self::P404
             | Self::A102
             | Self::A103
+            | Self::J301
             | Self::T802
             | Self::R602
             | Self::D902
@@ -143,9 +162,13 @@ impl PtxCode {
         match self {
             Self::D901 => Category::DataLoss,
             Self::D902 | Self::D903 => Category::DataRisk,
-            Self::F205 | Self::F206 | Self::P402 | Self::P403 | Self::P404 | Self::A103 => {
-                Category::Behavior
-            }
+            Self::F205
+            | Self::F206
+            | Self::P402
+            | Self::P403
+            | Self::P404
+            | Self::A103
+            | Self::J301 => Category::Behavior,
             Self::M003 => Category::Housekeeping,
             _ => Category::CodeBreak,
         }

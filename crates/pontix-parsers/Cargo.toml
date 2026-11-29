@@ -1,6 +1,6 @@
 [package]
 name = "pontix-parsers"
-description = "Python and XML parsers that extract Odoo symbols for Pontix."
+description = "Python, XML and JavaScript parsers that extract Odoo symbols for Pontix."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
@@ -18,4 +18,10 @@ ruff_python_ast = "0.0.23"
 ruff_python_parser = "0.0.23"
 ruff_source_file = "0.0.23"
 ruff_text_size = "0.0.23"
+oxc_allocator = "0.160.0"
+oxc_ast = "0.160.0"
+oxc_ast_visit = "0.160.0"
+oxc_parser = "0.160.0"
+oxc_span = "0.160.0"
+oxc_syntax = "0.160.0"
 roxmltree = "0.21.2"

@@ -244,6 +244,47 @@ pub enum Problem {
         /// Whether it is an `<xpath>`.
         xpath: bool,
     },
+    /// A web client module the module imports is gone: the module's code
+    /// does not load.
+    JsModuleGone {
+        /// The import, as written: `@web/views/list/list_renderer`.
+        specifier: String,
+    },
+    /// A name the module imports is no longer exported by its web client
+    /// module: it is `undefined` where the module uses it.
+    JsExportGone {
+        /// The module imported from.
+        specifier: String,
+        /// The name.
+        name: String,
+    },
+    /// An OWL template the module inherits is gone: the web client fails to
+    /// build its templates.
+    TemplateGone {
+        /// The template's `t-name`.
+        template: String,
+    },
+    /// An XPath or locator of an inheriting OWL template finds nothing in
+    /// the template it inherits: the web client fails to build it.
+    TemplateTargetGone {
+        /// The template inherited.
+        template: String,
+        /// The XPath, or the locator without its `position`.
+        spec: String,
+        /// Whether it is an `<xpath>`.
+        xpath: bool,
+    },
+    /// A member a `patch()` overrides is gone from the class it patches:
+    /// the patch adds it, and nothing calls it any more.
+    PatchedMemberGone {
+        /// The class patched, as imported.
+        class: String,
+        /// The member.
+        member: String,
+        /// Whether the patch is on the class's prototype rather than the
+        /// class itself.
+        prototype: bool,
+    },
     /// A test uses a record only demo data creates, and the target makes
     /// databases without demo data unless told otherwise.
     DemoRecord {

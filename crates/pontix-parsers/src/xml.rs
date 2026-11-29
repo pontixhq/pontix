@@ -9,7 +9,7 @@ use std::path::Path;
 
 use pontix_core::{
     ArchField, DataFile, Diagnostic, DiagnosticKind, Element, FieldName, Location, ModelName,
-    Record, RefKind, Report, View, XmlRef,
+    OwlTemplate, Record, RefKind, Report, View, XmlRef,
 };
 use roxmltree::{Document, Node, ParsingOptions};
 use ruff_python_ast::Expr;
@@ -85,6 +85,72 @@ pub fn parse_xml(file: &Path, text: &str) -> XmlFile {
         reader.container(root, 0);
     }
     reader.out
+}
+
+/// The templates of a static XML file of the web client.
+#[derive(Debug, Default)]
+pub struct TemplatesFile {
+    /// Every template directly under the root, in order: an element with a
+    /// `t-name` or a `t-inherit`, as Odoo's asset bundle reads them.
+    pub templates: Vec<OwlTemplate>,
+    /// What could not be read.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Reads a static XML file (`static/src/**/*.xml`): the templates directly
+/// under its root, as the web client loads them. A file that is not
+/// well-formed is reported and yields nothing.
+pub fn parse_templates(file: &Path, text: &str) -> TemplatesFile {
+    let source = SourceFile::new(file, text);
+    let options = ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: NODES_LIMIT,
+        ..ParsingOptions::default()
+    };
+    let document = match Document::parse_with_options(text, options) {
+        Ok(document) => document,
+        Err(error) => {
+            let line =
+                std::num::NonZeroU32::new(error.pos().row).unwrap_or(std::num::NonZeroU32::MIN);
+            return TemplatesFile {
+                templates: Vec::new(),
+                diagnostics: vec![Diagnostic {
+                    kind: DiagnosticKind::InvalidXml,
+                    location: Location::new(file, line),
+                    snippet: error.to_string(),
+                }],
+            };
+        }
+    };
+    let reader = Reader {
+        source: &source,
+        out: XmlFile::default(),
+        too_deep: false,
+    };
+    let templates = document
+        .root_element()
+        .children()
+        .filter(Node::is_element)
+        .filter_map(|node| {
+            let name = node.attribute("t-name").map(str::to_string);
+            let inherit = node.attribute("t-inherit").map(str::to_string);
+            if name.is_none() && inherit.is_none() {
+                return None;
+            }
+            Some(OwlTemplate {
+                extension: inherit.is_some()
+                    && node.attribute("t-inherit-mode") == Some("extension"),
+                name,
+                inherit,
+                arch: reader.element(node, 1),
+                location: reader.location(node),
+            })
+        })
+        .collect();
+    TemplatesFile {
+        templates,
+        diagnostics: Vec::new(),
+    }
 }
 
 struct Reader<'s> {
@@ -1120,5 +1186,53 @@ mod tests {
         );
         assert_eq!(expressions(1), [named("ref", &[], "filter_domain")]);
         assert_eq!(expressions(2), [named("posted", &[], "invisible")]);
+    }
+}
+
+#[cfg(test)]
+mod template_tests {
+    use super::*;
+
+    #[test]
+    fn static_templates_are_read_as_the_asset_bundle_reads_them() {
+        let file = parse_templates(
+            Path::new("static/src/form.xml"),
+            "<templates xml:space=\"preserve\">\n\
+             <t t-name=\"web.Base\"><div class=\"o_base\"/></t>\n\
+             <t t-name=\"my.Primary\" t-inherit=\"web.Base\"><xpath expr=\"//div\" position=\"inside\"><span/></xpath></t>\n\
+             <t t-inherit=\"web.Base\" t-inherit-mode=\"extension\"><xpath expr=\"//div\" position=\"after\"/></t>\n\
+             <div>no template</div>\n\
+             </templates>",
+        );
+        assert!(file.diagnostics.is_empty());
+        let read: Vec<(Option<&str>, Option<&str>, bool, usize)> = file
+            .templates
+            .iter()
+            .map(|template| {
+                (
+                    template.name.as_deref(),
+                    template.inherit.as_deref(),
+                    template.extension,
+                    template.location.line.get() as usize,
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (Some("web.Base"), None, false, 2),
+                (Some("my.Primary"), Some("web.Base"), false, 3),
+                (None, Some("web.Base"), true, 4),
+            ]
+        );
+        assert_eq!(
+            file.templates[0].arch.children[0].attribute("class"),
+            Some("o_base")
+        );
+        assert!(
+            !parse_templates(Path::new("x.xml"), "<templates>")
+                .diagnostics
+                .is_empty()
+        );
     }
 }

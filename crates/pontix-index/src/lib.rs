@@ -10,6 +10,7 @@
 //! [`MAX_FILE_SIZE`] are not read.
 #![forbid(unsafe_code)]
 
+pub mod assets;
 mod bases;
 mod effective;
 mod files;
@@ -20,6 +21,7 @@ pub mod registry;
 mod scan;
 pub mod views;
 
+pub use assets::{Assets, Resolved, TemplateLookup};
 pub use files::MAX_FILE_SIZE;
 pub use framework::{Api, Framework, Lookup, framework};
 pub use install::{InstallOptions, Installation, ModelRef, install, install_with};
