@@ -135,7 +135,9 @@ sale_mrp_bom
   on one finding); `evidence:` where Odoo declares it in each version
   (`[18.0]` / `[19.0]` mark paths in the Odoo or dependency source), or the
   Odoo rule it comes from; and, when Pontix can tell, a `suggestion` with
-  its confidence (`high`, `medium`, `low`).
+  its confidence (`high`, `medium`, `low`). `low` is a hint, not a rename:
+  a name with a word added (`name` and `inventory_name`) or the only field
+  of the same shape left.
 - **Severity**: `ERROR` breaks install, loading or a code path;
   `WARN` needs a look and may break; `INFO` is worth knowing. A problem
   that was already there before the upgrade is `INFO`: the upgrade did
@@ -266,7 +268,10 @@ The severity is the one a finding gets when the upgrade causes it.
   operators the target's ORM no longer passes.
 - **Python code** in methods and tests: fields and models reached through
   `self`, `self.env[...]`, `env.ref(...)`, `Form(...)`, comprehensions and
-  local variables; framework imports and calls (`odoo.fields.first`,
+  local variables; the keys of values passed to `create`, `write`, `copy`
+  and `Command`s, also when a local name holds them (`vals = {...}`,
+  `vals.update(...)`, `vals["key"] = ...`) or a method of the same class
+  returns them (`create(self._prepare_values())`); framework imports and calls (`odoo.fields.first`,
   `odoo.osv`, `BaseModel` methods), against the framework of each version.
 - **XML and CSV data**: records and their fields, external ids (`ref`,
   `eval`, `groups`, `%(...)d`, `:id` and `/id` columns of CSV files such

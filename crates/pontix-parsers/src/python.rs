@@ -127,6 +127,7 @@ pub fn parse_python_with(file: &Path, source: &str, read_code: bool) -> PythonFi
                         let context = Context {
                             owner: Owner::Function,
                             aliases: &reader.aliases,
+                            helpers: &code::NO_HELPERS,
                         };
                         let refs = code::refs(&reader.source, def, context);
                         reader.out.code_refs.extend(refs);
@@ -225,11 +226,13 @@ impl Reader<'_> {
             return;
         }
         let attributes = code::attributes(&self.source, class, &self.aliases);
+        let helpers = code::helpers(class);
         for stmt in &class.body {
             if let Stmt::FunctionDef(def) = stmt {
                 let context = Context {
                     owner: Owner::Plain(&attributes),
                     aliases: &self.aliases,
+                    helpers: &helpers,
                 };
                 let refs = code::refs(&self.source, def, context);
                 self.out.code_refs.extend(refs);
@@ -253,6 +256,7 @@ impl Reader<'_> {
             location: self.source.location(class.name.range.start()),
         };
 
+        let helpers = code::helpers(class);
         // Statements run top to bottom, so a later assignment replaces an
         // earlier one, and one we cannot read leaves the value unknown.
         for stmt in &class.body {
@@ -284,6 +288,7 @@ impl Reader<'_> {
                         let context = Context {
                             owner: Owner::Model,
                             aliases: &self.aliases,
+                            helpers: &helpers,
                         };
                         code::refs(&self.source, def, context)
                     } else {

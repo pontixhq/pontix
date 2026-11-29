@@ -45,7 +45,8 @@ pub enum Evidence {
     SimilarName(u8),
     /// One name, without `_id`/`_ids`, ends or starts with the other, as
     /// `stock_move_ids` and `move_ids`, or `date_start` and
-    /// `contract_date_start`.
+    /// `contract_date_start`. Medium when the new name drops a word, low
+    /// when it adds one (`name` to `inventory_name`).
     NameContained,
     /// The two fields have the same type, and the same comodel when they
     /// are relational.

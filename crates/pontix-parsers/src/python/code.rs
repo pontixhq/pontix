@@ -193,6 +193,188 @@ pub(super) type Attributes = HashMap<String, Option<Ty>>;
 pub(super) struct Context<'a> {
     pub(super) owner: Owner<'a>,
     pub(super) aliases: &'a Aliases,
+    /// The values dicts the methods of the class return, by method name.
+    pub(super) helpers: &'a Helpers,
+}
+
+/// The keys of the values dicts each method of a class returns, with where
+/// each key is written: `_get_move_values` returning `{"name": ...}`.
+pub(super) type Helpers = HashMap<String, Vec<(String, TextSize)>>;
+
+/// No helpers: a function outside any class.
+pub(super) static NO_HELPERS: std::sync::LazyLock<Helpers> = std::sync::LazyLock::new(HashMap::new);
+
+/// The keys of the values dict each method of a class returns: a dict
+/// literal, or a name the method binds to one and fills with `update(...)`,
+/// `name["key"] = ...` or `setdefault("key", ...)`. What the method gets
+/// elsewhere, such as from `super()`, adds no keys.
+pub(super) fn helpers(class: &StmtClassDef) -> Helpers {
+    let mut found = Helpers::new();
+    for stmt in &class.body {
+        let Stmt::FunctionDef(def) = stmt else {
+            continue;
+        };
+        let built = dict_vars(&def.body, None);
+        let mut keys = Vec::new();
+        returned(&def.body, &built, &mut keys);
+        if !keys.is_empty() {
+            found.insert(def.name.as_str().to_string(), keys);
+        }
+    }
+    found
+}
+
+/// The keys of the dicts a body returns, in statement order.
+fn returned(
+    body: &[Stmt],
+    built: &HashMap<String, Vec<(String, TextSize)>>,
+    keys: &mut Vec<(String, TextSize)>,
+) {
+    for stmt in body {
+        match stmt {
+            Stmt::Return(ret) => match ret.value.as_deref() {
+                Some(Expr::Dict(dict)) => keys.extend(dict_literal_keys(dict)),
+                Some(Expr::Name(name)) => {
+                    if let Some(found) = built.get(name.id.as_str()) {
+                        keys.extend(found.iter().cloned());
+                    }
+                }
+                _ => {}
+            },
+            Stmt::If(if_stmt) => {
+                returned(&if_stmt.body, built, keys);
+                for clause in &if_stmt.elif_else_clauses {
+                    returned(&clause.body, built, keys);
+                }
+            }
+            Stmt::For(for_stmt) => returned(&for_stmt.body, built, keys),
+            Stmt::While(while_stmt) => returned(&while_stmt.body, built, keys),
+            Stmt::With(with) => returned(&with.body, built, keys),
+            Stmt::Try(try_stmt) => {
+                returned(&try_stmt.body, built, keys);
+                returned(&try_stmt.orelse, built, keys);
+                returned(&try_stmt.finalbody, built, keys);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The literal string keys of a dict, with where each is.
+fn dict_literal_keys(dict: &ruff_python_ast::ExprDict) -> Vec<(String, TextSize)> {
+    dict.items
+        .iter()
+        .filter_map(|item| {
+            let key = item.key.as_ref()?;
+            literal(key).map(|name| (name.to_string(), key.start()))
+        })
+        .collect()
+}
+
+/// The keys of the values dicts a body builds in each local name,
+/// flow-insensitive: `vals = {...}`, `vals = self.helper(...)`,
+/// `vals.update({...})`, `vals["key"] = ...`, `vals.setdefault("key", ...)`.
+/// Nested functions and classes are not entered.
+fn dict_vars(
+    body: &[Stmt],
+    helper_keys: Option<(&str, &Helpers)>,
+) -> HashMap<String, Vec<(String, TextSize)>> {
+    let mut vars: HashMap<String, Vec<(String, TextSize)>> = HashMap::new();
+    let mut pending: Vec<&[Stmt]> = vec![body];
+    while let Some(stmts) = pending.pop() {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Assign(assign) => {
+                    let keys = match &*assign.value {
+                        Expr::Dict(dict) => Some(dict_literal_keys(dict)),
+                        Expr::Call(call) => helper_keys
+                            .and_then(|(receiver, helpers)| helper_call(call, receiver, helpers))
+                            .cloned(),
+                        _ => None,
+                    };
+                    for target in &assign.targets {
+                        match target {
+                            Expr::Name(name) => {
+                                if let Some(keys) = &keys {
+                                    vars.entry(name.id.as_str().to_string())
+                                        .or_default()
+                                        .extend(keys.iter().cloned());
+                                }
+                            }
+                            Expr::Subscript(subscript) => {
+                                if let (Expr::Name(name), Some(key)) =
+                                    (&*subscript.value, literal(&subscript.slice))
+                                {
+                                    vars.entry(name.id.as_str().to_string())
+                                        .or_default()
+                                        .push((key.to_string(), subscript.slice.start()));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Stmt::Expr(expression) => {
+                    let Expr::Call(call) = &*expression.value else {
+                        continue;
+                    };
+                    let Expr::Attribute(method) = &*call.func else {
+                        continue;
+                    };
+                    let Expr::Name(name) = &*method.value else {
+                        continue;
+                    };
+                    let added: Vec<(String, TextSize)> =
+                        match (method.attr.as_str(), call.arguments.args.first()) {
+                            ("update", Some(Expr::Dict(dict))) => dict_literal_keys(dict),
+                            ("setdefault", Some(key)) => literal(key)
+                                .map(|found| vec![(found.to_string(), key.start())])
+                                .unwrap_or_default(),
+                            _ => Vec::new(),
+                        };
+                    if !added.is_empty() {
+                        vars.entry(name.id.as_str().to_string())
+                            .or_default()
+                            .extend(added);
+                    }
+                }
+                Stmt::If(if_stmt) => {
+                    pending.push(&if_stmt.body);
+                    for clause in &if_stmt.elif_else_clauses {
+                        pending.push(&clause.body);
+                    }
+                }
+                Stmt::For(for_stmt) => pending.push(&for_stmt.body),
+                Stmt::While(while_stmt) => pending.push(&while_stmt.body),
+                Stmt::With(with) => pending.push(&with.body),
+                Stmt::Try(try_stmt) => {
+                    pending.push(&try_stmt.body);
+                    pending.push(&try_stmt.orelse);
+                    pending.push(&try_stmt.finalbody);
+                }
+                _ => {}
+            }
+        }
+    }
+    vars
+}
+
+/// The keys a call `self.method(...)` returns, when `method` is a helper.
+fn helper_call<'h>(
+    call: &ruff_python_ast::ExprCall,
+    receiver: &str,
+    helpers: &'h Helpers,
+) -> Option<&'h Vec<(String, TextSize)>> {
+    let Expr::Attribute(method) = &*call.func else {
+        return None;
+    };
+    let Expr::Name(object) = &*method.value else {
+        return None;
+    };
+    if object.id.as_str() != receiver {
+        return None;
+    }
+    helpers.get(method.attr.as_str())
 }
 
 /// The kind of function being read.
@@ -240,6 +422,7 @@ pub(super) fn attributes(
             let context = Context {
                 owner: Owner::Plain(&attributes),
                 aliases,
+                helpers: &NO_HELPERS,
             };
             let mut code = Code::new(source, def, context);
             code.bind_body(&def.body);
@@ -278,6 +461,10 @@ struct Code<'a, 's> {
     vars: HashMap<String, Option<Ty>>,
     /// Lambda parameters and comprehension targets in scope, innermost last.
     scopes: Vec<(String, Option<Ty>)>,
+    /// The values dicts the methods of the class return.
+    helpers: &'a Helpers,
+    /// The keys of the values dicts local names hold.
+    dict_vars: HashMap<String, Vec<(String, TextSize)>>,
     /// What was found, with where it starts.
     out: Vec<(TextSize, CodeRef)>,
 }
@@ -296,6 +483,12 @@ impl<'a, 's> Code<'a, 's> {
                 .next()
                 .map(|parameter| parameter.parameter.name.as_str().to_string()),
         };
+        let dict_vars = dict_vars(
+            &def.body,
+            receiver
+                .as_deref()
+                .map(|receiver| (receiver, context.helpers)),
+        );
         Self {
             source,
             owner,
@@ -303,6 +496,8 @@ impl<'a, 's> Code<'a, 's> {
             receiver,
             vars: HashMap::new(),
             scopes: Vec::new(),
+            helpers: context.helpers,
+            dict_vars,
             out: Vec::new(),
         }
     }
@@ -751,12 +946,38 @@ impl<'a, 's> Code<'a, 's> {
             }
             Expr::List(_) | Expr::Tuple(_) => {
                 for element in elements(expr) {
-                    if matches!(element, Expr::Dict(_)) {
+                    if matches!(element, Expr::Dict(_) | Expr::Name(_) | Expr::Call(_)) {
                         self.values(element, root, path);
                     }
                 }
             }
+            // A name the function fills with values, or a helper method of
+            // the class that returns them: the keys are where they are
+            // written.
+            Expr::Name(name) => {
+                if let Some(keys) = self.dict_vars.get(name.id.as_str()).cloned() {
+                    self.keys(&keys, root, path);
+                }
+            }
+            Expr::Call(call) => {
+                let keys = self
+                    .receiver
+                    .as_deref()
+                    .and_then(|receiver| helper_call(call, receiver, self.helpers))
+                    .cloned();
+                if let Some(keys) = keys {
+                    self.keys(&keys, root, path);
+                }
+            }
             _ => {}
+        }
+    }
+
+    fn keys(&mut self, keys: &[(String, TextSize)], root: &CodeRoot, path: &[String]) {
+        for (key, at) in keys {
+            let mut field_path = path.to_vec();
+            field_path.push(key.clone());
+            self.emit(root.clone(), field_path, CodeUse::Values, *at);
         }
     }
 
@@ -997,6 +1218,52 @@ mod tests {
                 "self:note string 9",
                 "res.users:company_id attr 10",
                 "ref(base.main_company):partner_id attr 11",
+            ]
+        );
+    }
+
+    #[test]
+    fn values_built_by_helpers_and_local_names_are_followed() {
+        let refs = model_refs(&[
+            "from odoo import models",
+            "class Wizard(models.TransientModel):",
+            "    _name = 'wiz.move'",
+            "    def _get_move_values(self, line):",
+            "        return {",
+            "            'name': line.name,",
+            "            'product_uom': 1,",
+            "        }",
+            "    def _prepare_extra(self):",
+            "        res = super()._prepare_extra()",
+            "        res.update({'origin': 'x'})",
+            "        res['note'] = 'y'",
+            "        return res",
+            "    def _not_values(self):",
+            "        return 42",
+            "    def action(self):",
+            "        self.env['stock.move'].create(self._get_move_values(self))",
+            "        vals = self._prepare_extra()",
+            "        vals.setdefault('priority', '1')",
+            "        self.env['stock.picking'].create([vals])",
+            "        local = {'state': 'draft'}",
+            "        self.env['stock.quant'].create(local)",
+            "        self.env['stock.lot'].create(self._not_values())",
+            "        other.create(self._get_move_values(self))",
+        ]);
+        assert_eq!(
+            refs,
+            [
+                // Each key where it is written, in the helper.
+                "stock.move:name vals 6",
+                "stock.move:product_uom vals 7",
+                "stock.picking:origin vals 11",
+                "stock.picking:note vals 12",
+                "stock.move: attr 17",
+                "stock.picking:priority vals 19",
+                "stock.picking: attr 20",
+                "stock.quant:state vals 21",
+                "stock.quant: attr 22",
+                "stock.lot: attr 23",
             ]
         );
     }

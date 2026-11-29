@@ -824,6 +824,72 @@ mod tests {
     }
 
     #[test]
+    fn a_name_with_a_word_added_is_a_weaker_rename_than_one_with_a_word_dropped() {
+        let one = |fields: Vec<FieldDef>| {
+            vec![module(
+                "base",
+                &[],
+                vec![model("stock.move", Inherit::Absent, fields, vec![])],
+            )]
+        };
+        let source = one(vec![
+            field("name", FieldType::Char, None, 1),
+            field(
+                "stock_move_ids",
+                FieldType::Many2many,
+                Some("stock.move"),
+                2,
+            ),
+        ]);
+        let target = one(vec![
+            field("inventory_name", FieldType::Char, None, 1),
+            field("move_ids", FieldType::Many2many, Some("stock.move"), 2),
+        ]);
+        let all = |modules: &[Module]| -> Vec<ModuleName> {
+            modules.iter().map(|m| m.name.clone()).collect()
+        };
+        let (source, target) = (
+            Addons {
+                version: OdooVersion::V18,
+                diagnostics: Vec::new(),
+                framework: Default::default(),
+                modules: source,
+            },
+            Addons {
+                version: OdooVersion::V19,
+                diagnostics: Vec::new(),
+                framework: Default::default(),
+                modules: target,
+            },
+        );
+        let set = diff(
+            &install(&source, &all(&source.modules), &[]),
+            &install(&target, &all(&target.modules), &[]),
+        );
+        let mut renames: Vec<(&str, &str, Confidence)> = set
+            .renames
+            .iter()
+            .filter_map(|r| match r {
+                Rename::Field {
+                    from,
+                    to,
+                    confidence,
+                    ..
+                } => Some((from.as_str(), to.as_str(), *confidence)),
+                _ => None,
+            })
+            .collect();
+        renames.sort();
+        assert_eq!(
+            renames,
+            [
+                ("name", "inventory_name", Confidence::Low),
+                ("stock_move_ids", "move_ids", Confidence::Medium),
+            ]
+        );
+    }
+
+    #[test]
     fn inherited_fields_count_and_delegated_ones_stay_with_their_model() {
         let mixin = |fields: Vec<FieldDef>| model("mail.thread", Inherit::Absent, fields, vec![]);
         let with_mixin = |name: &str, own: Vec<FieldDef>| ModelDef {

@@ -361,7 +361,16 @@ fn match_fields(
                 }
             } else if name_contained(from.as_str(), to.as_str()) {
                 evidence.insert(0, Evidence::NameContained);
-                Confidence::Medium
+                // A word dropped is a shortened name (`stock_move_ids` to
+                // `move_ids`). A word added names something narrower or
+                // different as often as the same thing (`name` and
+                // `inventory_name`, `contract_id` and `contract_type_id`):
+                // a hint, not a rename.
+                if to.as_str().len() < from.as_str().len() {
+                    Confidence::Medium
+                } else {
+                    Confidence::Low
+                }
             } else if only {
                 evidence.push(Evidence::OnlyCandidate);
                 Confidence::Low
