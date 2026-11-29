@@ -1,7 +1,7 @@
 //! Symbols extracted from Odoo source code, exactly as written: models,
 //! fields and methods. Version-specific Odoo rules live in [`crate::resolve`].
 
-use crate::code::CodeRef;
+use crate::code::{CodeRef, Records};
 use crate::field_type::FieldType;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -204,6 +204,13 @@ pub struct MethodDef {
     /// `AccessError`, `MissingError`): how a search method tells the ORM it
     /// does not handle an operator, so that the ORM tries another form.
     pub signals_unsupported: bool,
+    /// The records every `return` of the method gives, when they are of one
+    /// kind and certain; [`CodeRoot::Own`] stands for the records the method
+    /// is called on. `return`, `return None` and `return False` do not
+    /// count; any other value Pontix cannot type makes it unknown.
+    ///
+    /// [`CodeRoot::Own`]: crate::CodeRoot::Own
+    pub returns: Option<Records>,
     /// What the method does, as a fingerprint of its decorators, parameter
     /// names and defaults, and body. Formatting, comments, the docstring and
     /// type annotations do not count. Two definitions with the same

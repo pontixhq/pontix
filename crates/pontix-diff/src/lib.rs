@@ -339,6 +339,7 @@ mod tests {
             code_refs: Vec::new(),
             first_param_compared: Vec::new(),
             signals_unsupported: false,
+            returns: None,
             fingerprint,
             location: at("models.py", line),
         }

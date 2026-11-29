@@ -15,7 +15,7 @@ use std::path::Path;
 
 use pontix_core::{
     CodeRef, Delegation, Diagnostic, DiagnosticKind, FieldDef, FieldName, FieldPaths, Inherit,
-    MethodDef, ModelBase, ModelDef, ModelName, RefKind, Written, XmlRef,
+    MethodDef, ModelBase, ModelDef, ModelName, Records, RefKind, Written, XmlRef,
 };
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
 use ruff_python_ast::{Expr, ExprList, ExprName, ExprTuple, Stmt, StmtClassDef};
@@ -132,6 +132,7 @@ pub fn parse_python_with(file: &Path, source: &str, read_code: bool) -> PythonFi
                             owner: Owner::Function,
                             aliases: &reader.aliases,
                             helpers: &code::NO_HELPERS,
+                            returns: &code::NO_RETURNS,
                         };
                         let refs = code::refs(&reader.source, def, context);
                         reader.out.code_refs.extend(refs);
@@ -229,7 +230,24 @@ impl Reader<'_> {
         if !self.read_code {
             return;
         }
-        let attributes = code::attributes(&self.source, class, &self.aliases);
+        // Helpers can return what `setUpClass` assigned, and `setUpClass`
+        // can assign what helpers return: each is read with the other known.
+        let unassigned = code::Attributes::new();
+        let first = code::class_returns(
+            &self.source,
+            class,
+            Owner::Plain(&unassigned),
+            &self.aliases,
+            &code::NO_RETURNS,
+        );
+        let attributes = code::attributes(&self.source, class, &self.aliases, &first);
+        let returns = code::class_returns(
+            &self.source,
+            class,
+            Owner::Plain(&attributes),
+            &self.aliases,
+            &first,
+        );
         let helpers = code::helpers(class);
         for stmt in &class.body {
             if let Stmt::FunctionDef(def) = stmt {
@@ -237,6 +255,7 @@ impl Reader<'_> {
                     owner: Owner::Plain(&attributes),
                     aliases: &self.aliases,
                     helpers: &helpers,
+                    returns: &returns,
                 };
                 let refs = code::refs(&self.source, def, context);
                 self.out.code_refs.extend(refs);
@@ -293,10 +312,23 @@ impl Reader<'_> {
                             owner: Owner::Model,
                             aliases: &self.aliases,
                             helpers: &helpers,
+                            returns: &code::NO_RETURNS,
                         };
                         code::refs(&self.source, def, context)
                     } else {
                         Vec::new()
+                    },
+                    returns: {
+                        let context = Context {
+                            owner: Owner::Model,
+                            aliases: &self.aliases,
+                            helpers: &helpers,
+                            returns: &code::NO_RETURNS,
+                        };
+                        match code::returns(&self.source, def, context) {
+                            Some(code::Ty::Records(root, path)) => Some(Records { root, path }),
+                            _ => None,
+                        }
                     },
                     fingerprint: method::fingerprint(def),
                     location: self.source.location(def.name.range.start()),

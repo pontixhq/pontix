@@ -53,6 +53,7 @@ fn method(file: &str, name: &str, params: &[&str], fingerprint: u64, line: u32) 
         code_refs: Vec::new(),
         first_param_compared: Vec::new(),
         signals_unsupported: false,
+        returns: None,
         fingerprint,
         location: at(file, line),
     }
@@ -1699,6 +1700,7 @@ fn search_methods_that_wait_for_operators_the_target_no_longer_passes_are_warnin
             .push(searched("is_done", "_search_is_done", 83));
         model.methods.push(MethodDef {
             signals_unsupported: true,
+            returns: None,
             ..search("_search_is_done", &[("=", 121)], 120)
         });
     }
@@ -2008,4 +2010,106 @@ fn configuration_keys_the_target_no_longer_declares_are_reported() {
             ),
         ]
     );
+}
+
+#[test]
+fn what_a_method_returns_is_followed_when_every_definition_agrees() {
+    use pontix_core::{Records, Returned};
+
+    const FILE: &str = "sale/models.py";
+    let returning = |name: &str, returns: Option<Records>| MethodDef {
+        returns,
+        ..method(FILE, name, &[], 5, 50)
+    };
+    let own = |path: &[&str]| Records {
+        root: CodeRoot::Own,
+        path: path.iter().map(|segment| segment.to_string()).collect(),
+    };
+    let returned = |records: Records, method: &str| {
+        CodeRoot::Returned(Box::new(Returned {
+            records,
+            method: method.to_string(),
+        }))
+    };
+    let orders = || Records {
+        root: CodeRoot::Model(name("sale.order")),
+        path: Vec::new(),
+    };
+    // `sale` defines the methods in both versions; `custom_sale` overrides
+    // `_partner`, returning what `super()` does.
+    let with_methods = |mut addons: Addons, custom_override: Option<Records>| {
+        for module in &mut addons.modules {
+            match module.name.as_str() {
+                "sale" => module.models[0].methods.extend([
+                    returning("_partner", Some(own(&["partner_id"]))),
+                    returning(
+                        "_again",
+                        Some(Records {
+                            root: returned(own(&[]), "_partner"),
+                            path: Vec::new(),
+                        }),
+                    ),
+                    returning("_action", None),
+                ]),
+                "custom_sale" => {
+                    module.models[0]
+                        .methods
+                        .push(returning("_partner", custom_override.clone()));
+                    module.code_refs = vec![
+                        code_ref(
+                            returned(orders(), "_partner"),
+                            &["fax"],
+                            CodeUse::Attribute,
+                            80,
+                        ),
+                        code_ref(
+                            returned(orders(), "_again"),
+                            &["fax"],
+                            CodeUse::Attribute,
+                            81,
+                        ),
+                        // What it returns is not certain: nothing to say.
+                        code_ref(
+                            returned(orders(), "_action"),
+                            &["fax"],
+                            CodeUse::Attribute,
+                            82,
+                        ),
+                        code_ref(
+                            returned(orders(), "_unknown"),
+                            &["fax"],
+                            CodeUse::Attribute,
+                            83,
+                        ),
+                    ];
+                }
+                _ => {}
+            }
+        }
+        addons
+    };
+    let gone_at = |custom_override: Option<Records>| -> Vec<u32> {
+        let scan = scan(
+            &with_methods(source(), custom_override.clone()),
+            &with_methods(target(), custom_override),
+            &[ModuleName::new("custom_sale")],
+            &[],
+        );
+        in_code(scan.issues)
+            .into_iter()
+            .filter(|issue| matches!(&issue.problem, Problem::FieldGone { field, .. } if field.as_str() == "fax"))
+            .filter(|issue| issue.at.file.ends_with("code.py"))
+            .map(|issue| issue.at.line.get())
+            .collect()
+    };
+    // The override returns what `super()` does: the core definition says.
+    let calls_super = Records {
+        root: returned(own(&[]), "_partner"),
+        path: Vec::new(),
+    };
+    assert_eq!(gone_at(Some(calls_super)), [80, 81]);
+    // An override whose return Pontix cannot type leaves it unknown.
+    assert_eq!(gone_at(None), Vec::<u32>::new());
+    // One returning other records makes the definitions disagree.
+    assert_eq!(gone_at(Some(own(&[]))), Vec::<u32>::new());
 }

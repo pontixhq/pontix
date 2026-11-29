@@ -7,12 +7,12 @@
 //! indexer later resolves each step against the models of a version. Any
 //! expression whose type is not certain is left out, never guessed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use pontix_core::{CodeRef, CodeRoot, CodeUse, ModelName};
+use pontix_core::{CodeRef, CodeRoot, CodeUse, ModelName, Records, Returned};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
 use ruff_python_ast::{
-    Comprehension, Expr, ExprAttribute, ExprCall, ExprContext, ExprLambda, Operator, Stmt,
+    BoolOp, Comprehension, Expr, ExprAttribute, ExprCall, ExprContext, ExprLambda, Operator, Stmt,
     StmtClassDef, StmtFunctionDef,
 };
 use ruff_text_size::{Ranged, TextSize};
@@ -195,7 +195,17 @@ pub(super) struct Context<'a> {
     pub(super) aliases: &'a Aliases,
     /// The values dicts the methods of the class return, by method name.
     pub(super) helpers: &'a Helpers,
+    /// What the methods of a non-model class return, by method name.
+    pub(super) returns: &'a Returns,
 }
+
+/// What each method of a non-model class returns, when certain: a test
+/// case's `_create_order` returning `Form(...).save()`. A model's methods
+/// are looked up on the model instead, overrides included.
+pub(super) type Returns = HashMap<String, Option<Ty>>;
+
+/// No returns: a model's methods, or a function outside any class.
+pub(super) static NO_RETURNS: std::sync::LazyLock<Returns> = std::sync::LazyLock::new(HashMap::new);
 
 /// The keys of the values dicts each method of a class returns, with where
 /// each key is written: `_get_move_values` returning `{"name": ...}`.
@@ -417,6 +427,7 @@ pub(super) fn module_config(
         owner: Owner::Function,
         aliases,
         helpers: &NO_HELPERS,
+        returns: &NO_RETURNS,
     };
     let mut code = Code::bare(source, context);
     code.bind_body(body);
@@ -447,6 +458,7 @@ pub(super) fn attributes(
     source: &SourceFile<'_>,
     class: &StmtClassDef,
     aliases: &Aliases,
+    returns: &Returns,
 ) -> Attributes {
     let mut attributes = Attributes::new();
     for stmt in &class.body {
@@ -458,6 +470,7 @@ pub(super) fn attributes(
                 owner: Owner::Plain(&attributes),
                 aliases,
                 helpers: &NO_HELPERS,
+                returns,
             };
             let mut code = Code::new(source, def, context);
             code.bind_body(&def.body);
@@ -500,6 +513,10 @@ struct Code<'a, 's> {
     helpers: &'a Helpers,
     /// The keys of the values dicts local names hold.
     dict_vars: HashMap<String, Vec<(String, TextSize)>>,
+    /// What the methods of a non-model class return.
+    returns: &'a Returns,
+    /// Local names that only ever hold a test `Form`.
+    forms: HashSet<String>,
     /// What was found, with where it starts.
     out: Vec<(TextSize, CodeRef)>,
 }
@@ -533,6 +550,8 @@ impl<'a, 's> Code<'a, 's> {
             scopes: Vec::new(),
             helpers: context.helpers,
             dict_vars,
+            returns: context.returns,
+            forms: HashSet::new(),
             out: Vec::new(),
         }
     }
@@ -548,6 +567,8 @@ impl<'a, 's> Code<'a, 's> {
             scopes: Vec::new(),
             helpers: context.helpers,
             dict_vars: HashMap::new(),
+            returns: context.returns,
+            forms: HashSet::new(),
             out: Vec::new(),
         }
     }
@@ -560,6 +581,11 @@ impl<'a, 's> Code<'a, 's> {
                 Stmt::Assign(assign) => {
                     let ty = self.ty(&assign.value);
                     for target in &assign.targets {
+                        if is_form_call(&assign.value)
+                            && let Expr::Name(name) = target
+                        {
+                            self.forms.insert(name.id.as_str().to_string());
+                        }
                         self.bind_target(target, ty.clone());
                     }
                 }
@@ -567,6 +593,13 @@ impl<'a, 's> Code<'a, 's> {
                     let ty = assign.value.as_deref().and_then(|value| self.ty(value));
                     self.bind_target(&assign.target, ty);
                 }
+                // `records |= other` keeps the records' model: Odoo refuses
+                // to mix two.
+                Stmt::AugAssign(assign)
+                    if matches!(
+                        assign.op,
+                        Operator::BitOr | Operator::BitAnd | Operator::Sub
+                    ) => {}
                 Stmt::AugAssign(assign) => {
                     let ty = self.ty(&assign.value);
                     self.bind_target(&assign.target, ty);
@@ -592,6 +625,11 @@ impl<'a, 's> Code<'a, 's> {
                         if let Some(target) = &item.optional_vars {
                             // `with Form(record) as form` and
                             // `with form.line_ids.new() as line`.
+                            if is_form_call(&item.context_expr)
+                                && let Expr::Name(name) = &**target
+                            {
+                                self.forms.insert(name.id.as_str().to_string());
+                            }
                             let ty = self.records(&item.context_expr);
                             self.bind_target(target, ty);
                         }
@@ -685,7 +723,29 @@ impl<'a, 's> Code<'a, 's> {
                 let left = self.ty(&binop.left)?;
                 (self.ty(&binop.right)? == left).then_some(left)
             }
+            // `records and records.sorted(...)[:1]`: what it gives is one of
+            // its parts, so all of them must agree.
+            Expr::BoolOp(boolop) if matches!(boolop.op, BoolOp::And | BoolOp::Or) => {
+                let (first, rest) = boolop.values.split_first()?;
+                let ty = self.ty(first)?;
+                rest.iter()
+                    .all(|value| self.ty(value).as_ref() == Some(&ty))
+                    .then_some(ty)
+            }
+            Expr::If(if_exp) => {
+                let ty = self.ty(&if_exp.body)?;
+                (self.ty(&if_exp.orelse)? == ty).then_some(ty)
+            }
             _ => None,
+        }
+    }
+
+    /// Whether `expr` is a test `Form`: `Form(...)` itself or a name that
+    /// only ever holds one.
+    fn is_form(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Name(name) => self.forms.contains(name.id.as_str()),
+            expr => is_form_call(expr),
         }
     }
 
@@ -699,6 +759,13 @@ impl<'a, 's> Code<'a, 's> {
             return ty.clone();
         }
         if let Some(ty) = self.vars.get(name) {
+            // What a method returns and is then filled as a values dict
+            // (`vals = self._prepare(); vals.update(...)`) is that dict.
+            if matches!(ty, Some(Ty::Records(CodeRoot::Returned(_), _)))
+                && self.dict_vars.contains_key(name)
+            {
+                return None;
+            }
             return ty.clone();
         }
         if self.receiver.as_deref() == Some(name) {
@@ -749,10 +816,18 @@ impl<'a, 's> Code<'a, 's> {
 
     fn call(&self, call: &ExprCall) -> Option<Ty> {
         let Expr::Attribute(func) = &*call.func else {
-            // A test `Form` reads and writes the fields of its record.
             return match &*call.func {
+                // A test `Form` reads and writes the fields of its record.
                 Expr::Name(name) if name.id.as_str() == "Form" => {
                     self.records(call.arguments.args.first()?)
+                }
+                // `super().method()` calls the method on the same records.
+                Expr::Name(name)
+                    if name.id.as_str() == "super"
+                        && matches!(self.owner, Owner::Model)
+                        && self.receiver.is_some() =>
+                {
+                    Some(Ty::Records(CodeRoot::Own, Vec::new()))
                 }
                 _ => None,
             };
@@ -773,9 +848,29 @@ impl<'a, 's> Code<'a, 's> {
                     path.extend(split(call.arguments.args.first().and_then(literal)?));
                     return Some(Ty::Records(root, path));
                 }
-                None
+                // `Form(...).save()` gives the record the form edited.
+                if method == "save" && self.is_form(&func.value) {
+                    return Some(Ty::Records(root, path));
+                }
+                // A method of the same class that returns a values dict.
+                let dict_helper =
+                    root == CodeRoot::Own && path.is_empty() && self.helpers.contains_key(method);
+                if NOT_FIELDS.contains(&method) || method.starts_with("__") || dict_helper {
+                    return None;
+                }
+                // What any other method returns is looked up on the model.
+                let returned = Returned {
+                    records: Records { root, path },
+                    method: method.to_string(),
+                };
+                Some(Ty::Records(
+                    CodeRoot::Returned(Box::new(returned)),
+                    Vec::new(),
+                ))
             }
-            Ty::Env | Ty::Plain | Ty::Framework(_) => None,
+            // A helper of the same non-model class.
+            Ty::Plain => self.returns.get(method).cloned().flatten(),
+            Ty::Env | Ty::Framework(_) => None,
         }
     }
 
@@ -1160,6 +1255,110 @@ fn names(target: &Expr) -> Vec<String> {
     }
 }
 
+fn is_form_call(expr: &Expr) -> bool {
+    matches!(expr, Expr::Call(call) if matches!(&*call.func, Expr::Name(name) if name.id.as_str() == "Form"))
+}
+
+/// What every `return` of `def` gives, when it is the same records each
+/// time. `return`, `return None` and `return False` do not count; any other
+/// value Pontix cannot type makes it unknown.
+pub(super) fn returns(
+    source: &SourceFile<'_>,
+    def: &StmtFunctionDef,
+    context: Context<'_>,
+) -> Option<Ty> {
+    let mut values = Vec::new();
+    return_values(&def.body, &mut values);
+    if values.is_empty() {
+        return None;
+    }
+    let mut code = Code::new(source, def, context);
+    code.bind_body(&def.body);
+    let mut found: Option<Ty> = None;
+    for value in values {
+        let ty = code.ty(value).filter(|ty| matches!(ty, Ty::Records(..)))?;
+        match &found {
+            None => found = Some(ty),
+            Some(known) if *known != ty => return None,
+            Some(_) => {}
+        }
+    }
+    found
+}
+
+/// What each method of a non-model class returns. A method returning what
+/// another one does is typed once that one is: two rounds cover a helper
+/// calling a helper.
+pub(super) fn class_returns(
+    source: &SourceFile<'_>,
+    class: &StmtClassDef,
+    owner: Owner<'_>,
+    aliases: &Aliases,
+    known: &Returns,
+) -> Returns {
+    let mut found = known.clone();
+    for _ in 0..2 {
+        let mut round = Returns::new();
+        for stmt in &class.body {
+            if let Stmt::FunctionDef(def) = stmt {
+                let context = Context {
+                    owner,
+                    aliases,
+                    helpers: &NO_HELPERS,
+                    returns: &found,
+                };
+                round.insert(def.name.as_str().to_string(), returns(source, def, context));
+            }
+        }
+        found = round;
+    }
+    found
+}
+
+/// The values `body` returns, without the bare `return`, `None` and
+/// `False`, and without what nested functions and classes return.
+fn return_values<'e>(body: &'e [Stmt], values: &mut Vec<&'e Expr>) {
+    for stmt in body {
+        match stmt {
+            Stmt::Return(ret) => match ret.value.as_deref() {
+                None | Some(Expr::NoneLiteral(_)) => {}
+                Some(Expr::BooleanLiteral(literal)) if !literal.value => {}
+                Some(value) => values.push(value),
+            },
+            Stmt::If(if_stmt) => {
+                return_values(&if_stmt.body, values);
+                for clause in &if_stmt.elif_else_clauses {
+                    return_values(&clause.body, values);
+                }
+            }
+            Stmt::For(for_stmt) => {
+                return_values(&for_stmt.body, values);
+                return_values(&for_stmt.orelse, values);
+            }
+            Stmt::While(while_stmt) => {
+                return_values(&while_stmt.body, values);
+                return_values(&while_stmt.orelse, values);
+            }
+            Stmt::With(with) => return_values(&with.body, values),
+            Stmt::Try(try_stmt) => {
+                return_values(&try_stmt.body, values);
+                for handler in &try_stmt.handlers {
+                    let ruff_python_ast::ExceptHandler::ExceptHandler(handler) = handler;
+                    return_values(&handler.body, values);
+                }
+                return_values(&try_stmt.orelse, values);
+                return_values(&try_stmt.finalbody, values);
+            }
+            Stmt::Match(match_stmt) => {
+                for case in &match_stmt.cases {
+                    return_values(&case.body, values);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn literal(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::StringLiteral(literal) => Some(literal.value.to_str()),
@@ -1183,7 +1382,7 @@ fn split(path: &str) -> impl Iterator<Item = String> + '_ {
 mod tests {
     use std::path::Path;
 
-    use pontix_core::{CodeRef, CodeRoot, CodeUse};
+    use pontix_core::{CodeRef, CodeRoot, CodeUse, Returned};
 
     use crate::python::parse_python;
 
@@ -1199,6 +1398,20 @@ mod tests {
         show_all(&fields)
     }
 
+    fn returned_text(returned: &Returned) -> String {
+        let root = match &returned.records.root {
+            CodeRoot::Own => "self".to_string(),
+            CodeRoot::Model(model) => model.to_string(),
+            CodeRoot::Xmlid(xmlid) => format!("ref({xmlid})"),
+            CodeRoot::Returned(inner) => returned_text(inner),
+            CodeRoot::Framework(name) => name.clone(),
+            CodeRoot::Config => "config".to_string(),
+        };
+        let mut parts = vec![root];
+        parts.extend(returned.records.path.iter().cloned());
+        format!("{}.{}()", parts.join("."), returned.method)
+    }
+
     fn show_all(refs: &[CodeRef]) -> Vec<String> {
         refs.iter()
             .map(|r| {
@@ -1208,6 +1421,7 @@ mod tests {
                     CodeRoot::Xmlid(xmlid) => format!("ref({xmlid})"),
                     CodeRoot::Framework(name) => name.clone(),
                     CodeRoot::Config => "config".to_string(),
+                    CodeRoot::Returned(returned) => returned_text(returned),
                 };
                 let how = match r.how {
                     CodeUse::Attribute => "attr",
@@ -1493,6 +1707,134 @@ mod tests {
                 "config:root_path item 7",
                 "config:language get 8",
                 "config:my_own_key set 9",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_method_returns_records_only_when_every_return_agrees() {
+        let file = parse_python(
+            Path::new("models/x.py"),
+            &[
+                "from odoo import models",
+                "class Product(models.Model):",
+                "    _inherit = 'product.product'",
+                "    def _select_seller(self, partner_id=False):",
+                "        sellers = self._get_filtered_sellers(partner_id=partner_id)",
+                "        res = self.env['product.supplierinfo']",
+                "        for seller in sellers:",
+                "            res |= seller",
+                "        return res and res.sorted('price')[:1]",
+                "    def _own(self):",
+                "        if not self:",
+                "            return False",
+                "        return self.filtered('active')",
+                "    def _lines(self):",
+                "        return self.seller_ids.product_id",
+                "    def _overridden(self):",
+                "        res = super()._overridden()",
+                "        return res",
+                "    def _mixed(self):",
+                "        if self:",
+                "            return self.env['res.partner']",
+                "        return self.env['res.users']",
+                "    def _action(self):",
+                "        return {'type': 'ir.actions.act_window'}",
+                "    def _nothing(self):",
+                "        self.ensure_one()",
+            ]
+            .join("\n"),
+        );
+        let returns: Vec<(String, String)> = file
+            .models
+            .iter()
+            .flat_map(|model| &model.methods)
+            .map(|method| {
+                let shown = match &method.returns {
+                    None => "-".to_string(),
+                    Some(records) => {
+                        let root = match &records.root {
+                            CodeRoot::Own => "self".to_string(),
+                            CodeRoot::Model(model) => model.to_string(),
+                            CodeRoot::Returned(returned) => returned_text(returned),
+                            other => format!("{other:?}"),
+                        };
+                        std::iter::once(root)
+                            .chain(records.path.iter().cloned())
+                            .collect::<Vec<_>>()
+                            .join(".")
+                    }
+                };
+                (method.name.clone(), shown)
+            })
+            .collect();
+        let expected = [
+            ("_select_seller", "product.supplierinfo"),
+            ("_own", "self"),
+            ("_lines", "self.seller_ids.product_id"),
+            // What `super()` returns: the other definitions say.
+            ("_overridden", "self._overridden()"),
+            ("_mixed", "-"),
+            ("_action", "-"),
+            ("_nothing", "-"),
+        ];
+        let expected: Vec<(String, String)> = expected
+            .iter()
+            .map(|(name, shown)| (name.to_string(), shown.to_string()))
+            .collect();
+        assert_eq!(returns, expected);
+    }
+
+    #[test]
+    fn what_a_method_returns_is_left_for_the_model_to_tell() {
+        let refs = model_refs(&[
+            "from odoo import models",
+            "class StockMove(models.Model):",
+            "    _inherit = 'stock.move'",
+            "    def _get_price(self):",
+            "        seller = self.product_id._select_seller()",
+            "        unit = seller.product_uom",
+            "        vals = self._prepare_vals()",
+            "        vals.update({'name': 'x'})",
+            "        return self._get_moves().picking_id",
+        ]);
+        assert_eq!(
+            refs,
+            [
+                "self:product_id attr 5",
+                "self.product_id._select_seller():product_uom attr 6",
+                "self._get_moves():picking_id attr 9",
+            ]
+        );
+    }
+
+    #[test]
+    fn helpers_of_a_test_case_type_what_they_return() {
+        let refs = other_refs(&[
+            "from odoo.tests import Form, TransactionCase",
+            "class TestProduction(TransactionCase):",
+            "    @classmethod",
+            "    def setUpClass(cls):",
+            "        super().setUpClass()",
+            "        cls.order = cls._create_order(cls.env.ref('mrp.bom_1'))",
+            "    @classmethod",
+            "    def _create_order(cls, bom):",
+            "        form = Form(cls.env['mrp.production'])",
+            "        form.bom_id = bom",
+            "        return form.save()",
+            "    def _latest(self):",
+            "        return self._create_order(False)",
+            "    def test_lot(self):",
+            "        self.assertFalse(self.order.lot_producing_id)",
+            "        self._latest().write({'lot_producing_id': 1})",
+        ]);
+        assert_eq!(
+            refs,
+            [
+                "mrp.production: attr 9",
+                "mrp.production:bom_id attr 10",
+                "mrp.production:lot_producing_id attr 15",
+                "mrp.production:lot_producing_id vals 16",
             ]
         );
     }

@@ -1007,6 +1007,38 @@ pub(super) fn find_method_in<'v, 'a>(
     None
 }
 
+/// Every definition in scope of `method` on `model` and the models it
+/// inherits: what a call on its records may run.
+pub(super) fn method_defs<'a>(
+    models: &BTreeMap<ModelName, ModelView<'a>>,
+    model: &ModelName,
+    method: &str,
+    scope: Scope<'_>,
+) -> Vec<&'a MethodDef> {
+    let mut found = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![model.clone()];
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(view) = models.get(&name) else {
+            continue;
+        };
+        if let Some(defined) = view.methods.get(method) {
+            found.extend(
+                defined
+                    .by_module
+                    .iter()
+                    .filter(|(module, _)| scope.has(module))
+                    .map(|(_, def)| *def),
+            );
+        }
+        pending.extend(view.parents.iter().cloned());
+    }
+    found
+}
+
 /// What each module in scope makes the method do.
 fn fingerprints<'a>(method: &MethodView<'a>, scope: Scope<'_>) -> BTreeMap<&'a ModuleName, u64> {
     method

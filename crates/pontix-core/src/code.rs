@@ -26,6 +26,28 @@ pub enum CodeRoot {
     /// `odoo.tools.config`, the server configuration. The path holds the
     /// one key, written as a literal.
     Config,
+    /// What a method returns, called on records: `product._select_seller()`.
+    /// Its model is known once the method is found on the records' model,
+    /// and every definition of it returns records of one model.
+    Returned(Box<Returned>),
+}
+
+/// Records reached from a root through fields.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Records {
+    /// Where they start.
+    pub root: CodeRoot,
+    /// The fields followed from the root.
+    pub path: Vec<String>,
+}
+
+/// A method called on records, for what it returns.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Returned {
+    /// The records the method is called on.
+    pub records: Records,
+    /// The method.
+    pub method: String,
 }
 
 /// How the code uses the last field of a reference.

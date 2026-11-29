@@ -6,11 +6,15 @@
 //! in the version upgraded from. Anything else may be a Python attribute
 //! Pontix cannot see, and is left alone.
 
-use pontix_core::{CodeRef, CodeRoot, CodeUse, Location, ModelName};
+use pontix_core::{CodeRef, CodeRoot, CodeUse, Location, ModelName, Records, Returned};
 use pontix_index::registry::{Xmlid, qualified};
 use pontix_index::{Lookup, Module};
 
-use super::{Checker, find_method_in};
+use super::{Checker, find_method_in, method_defs};
+
+/// How many methods deep Pontix follows what a method returns: a helper
+/// returning what another helper returns, and so on.
+const RETURN_DEPTH: usize = 8;
 use crate::path::{Walk, lookup, reach, walk};
 use crate::{ApiUse, ConfigRead, Evidence, ModelUse, PathUse, Problem, Since};
 
@@ -66,6 +70,10 @@ impl Checker<'_, '_, '_, '_> {
                     _ => return,
                 }
             }
+            CodeRoot::Returned(returned) => match self.returned(own, returned, 0) {
+                Some(model) => model,
+                None => return,
+            },
         };
         if found.how == CodeUse::Call {
             let Some((method, path)) = found.path.split_last() else {
@@ -84,6 +92,65 @@ impl Checker<'_, '_, '_, '_> {
             PathUse::Code(found.how)
         };
         self.code_path(&start, &found.path, how, &found.location);
+    }
+
+    /// The model of the records a method returns, in the version upgraded
+    /// from: every definition of the method on the records' model, overrides
+    /// included, must return records of that one model. A definition that
+    /// returns what `super()` does adds nothing of its own.
+    fn returned(
+        &self,
+        own: Option<&ModelName>,
+        returned: &Returned,
+        depth: usize,
+    ) -> Option<ModelName> {
+        if depth > RETURN_DEPTH {
+            return None;
+        }
+        let models = &self.versions.source.models;
+        let start = self.records_root(own, &returned.records.root, depth)?;
+        let on = reach(models, self.scope.0, &start, &returned.records.path)?;
+        let mut found: Option<ModelName> = None;
+        for def in method_defs(models, &on, &returned.method, self.scope.0) {
+            let records = def.returns.as_ref()?;
+            if calls_itself(records, &returned.method) {
+                continue;
+            }
+            let start = self.records_root(Some(&on), &records.root, depth + 1)?;
+            let model = reach(models, self.scope.0, &start, &records.path)?;
+            match &found {
+                None => found = Some(model),
+                Some(known) if *known != model => return None,
+                Some(_) => {}
+            }
+        }
+        found
+    }
+
+    /// The model a root stands for. An external id written without its
+    /// module is the module's own only in the module's code.
+    fn records_root(
+        &self,
+        own: Option<&ModelName>,
+        root: &CodeRoot,
+        depth: usize,
+    ) -> Option<ModelName> {
+        match root {
+            CodeRoot::Own => own.cloned(),
+            CodeRoot::Model(model) => Some(model.clone()),
+            CodeRoot::Xmlid(xmlid) => {
+                let id = if depth == 0 {
+                    qualified(self.module, xmlid)
+                } else if xmlid.contains('.') {
+                    xmlid.clone()
+                } else {
+                    return None;
+                };
+                self.versions.source.xmlids.get(&id)?.model.clone()
+            }
+            CodeRoot::Returned(returned) => self.returned(own, returned, depth),
+            CodeRoot::Framework(_) | CodeRoot::Config => None,
+        }
     }
 
     /// A framework name, such as `odoo.osv.expression.AND`: each part is
@@ -296,4 +363,16 @@ impl Checker<'_, '_, '_, '_> {
             );
         }
     }
+}
+
+/// `return super().method(...)` or `return self.method(...)` in `method`
+/// itself: what the other definitions return.
+fn calls_itself(records: &Records, method: &str) -> bool {
+    matches!(
+        &records.root,
+        CodeRoot::Returned(returned)
+            if returned.method == method
+                && returned.records.root == CodeRoot::Own
+                && returned.records.path.is_empty()
+    ) && records.path.is_empty()
 }

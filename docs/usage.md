@@ -365,7 +365,12 @@ The severity is the one a finding gets when the upgrade causes it.
   operators the target's ORM no longer passes.
 - **Python code** in methods and tests: fields and models reached through
   `self`, `self.env[...]`, `env.ref(...)`, `Form(...)`, comprehensions and
-  local variables; the keys of values passed to `create`, `write`, `copy`
+  local variables, and through what a method returns
+  (`seller = product._select_seller()`, a test helper returning
+  `Form(...).save()`). A model's method is looked up on the records' model,
+  in Odoo and in every module that overrides it: Pontix follows its result
+  only when every definition returns records of one model (an override
+  returning what `super()` does counts as agreeing); the keys of values passed to `create`, `write`, `copy`
   and `Command`s, also when a local name holds them (`vals = {...}`,
   `vals.update(...)`, `vals["key"] = ...`) or a method of the same class
   returns them (`create(self._prepare_values())`); framework imports and calls (`odoo.fields.first`,
@@ -422,7 +427,9 @@ than guess: precision comes first.
     report variables whose model Pontix cannot tell (values a method
     returns, `t-call` with a dynamic name).
   - Python code whose model Pontix cannot tell, such as a method
-    parameter or a value passed between functions.
+    parameter, a value passed between functions, a method whose
+    definitions return different things (records or a dict, an action),
+    or a helper a test inherits from a class in another file.
 - **Behavior**: `PTX-P403` says a core method you override changed; it
   does not say whether your override is still right.
 - **Odoo's upgrade scripts** are not read: a `PTX-D901` may be handled by
