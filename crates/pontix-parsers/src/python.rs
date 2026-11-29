@@ -11,6 +11,7 @@ pub mod framework;
 mod method;
 mod module_level;
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use pontix_core::{
@@ -66,6 +67,35 @@ pub struct Candidate {
     pub unrecognized: Diagnostic,
 }
 
+/// A class that is not a model, such as a test case, as far as the classes
+/// that inherit it need: the records its attributes hold and its methods
+/// return. What it inherits is included.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlainClass {
+    /// The class name.
+    pub name: String,
+    /// Attributes set on its receiver to records, such as `cls.order`.
+    pub attributes: Vec<(String, Records)>,
+    /// Methods that return records, such as `_create_order`.
+    pub returns: Vec<(String, Records)>,
+}
+
+/// The base classes a file's classes inherit from other files, by their
+/// full dotted name, such as `odoo.addons.stock.tests.common.TestStockCommon`.
+pub type Bases<'a> = &'a dyn Fn(&str) -> Option<PlainClass>;
+
+/// How [`parse_python_in`] reads a file.
+#[derive(Clone, Copy, Default)]
+pub struct ParseOptions<'a> {
+    /// Whether to read what bodies use, as in [`parse_python_with`].
+    pub read_code: bool,
+    /// The dotted name of the file's package, such as
+    /// `odoo.addons.sale_custom.tests`: what relative imports start from.
+    pub package: Option<&'a str>,
+    /// Looks up a base class defined in another file.
+    pub bases: Option<Bases<'a>>,
+}
+
 /// What one Python file declares.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PythonFile {
@@ -88,6 +118,9 @@ pub struct PythonFile {
     pub code_refs: Vec<CodeRef>,
     /// Everything that could not be read, in source order.
     pub diagnostics: Vec<Diagnostic>,
+    /// Classes that are not models, with what they hold, when bodies are
+    /// read: what other files' classes inherit from them.
+    pub plain_classes: Vec<PlainClass>,
 }
 
 /// Reads the Odoo models declared in one Python source file.
@@ -105,10 +138,26 @@ pub fn parse_python(file: &Path, source: &str) -> PythonFile {
 /// [`MethodDef::code_refs`] stay empty otherwise. Reading bodies costs time
 /// that core modules, which are never checked, do not need.
 pub fn parse_python_with(file: &Path, source: &str, read_code: bool) -> PythonFile {
+    parse_python_in(
+        file,
+        source,
+        ParseOptions {
+            read_code,
+            ..ParseOptions::default()
+        },
+    )
+}
+
+/// [`parse_python_with`], with test cases typed through base classes in
+/// other files: `class TestX(TestStockCommon)` knows `cls.picking`.
+pub fn parse_python_in(file: &Path, source: &str, options: ParseOptions<'_>) -> PythonFile {
+    let read_code = options.read_code;
     let mut reader = Reader {
         source: SourceFile::new(file, source),
         read_code,
         aliases: Aliases::new(),
+        imported: HashMap::new(),
+        bases: options.bases,
         out: PythonFile::default(),
     };
     match parse_module(source) {
@@ -116,6 +165,9 @@ pub fn parse_python_with(file: &Path, source: &str, read_code: bool) -> PythonFi
             let module_level = module_level::module_level(&reader.source, &parsed.syntax().body);
             reader.out.imports = module_level.imports;
             reader.out.bound_names = module_level.bound_names;
+            if read_code {
+                reader.imported = imported(&parsed.syntax().body, options.package);
+            }
             if reader.read_code {
                 let (aliases, imports) = code::aliases(&reader.source, &parsed.syntax().body);
                 reader.aliases = aliases;
@@ -166,6 +218,11 @@ struct Reader<'a> {
     read_code: bool,
     /// The framework names the file imports.
     aliases: Aliases,
+    /// Every name the file imports at module level, by its full dotted
+    /// name: what base classes from other files are found by.
+    imported: HashMap<String, String>,
+    /// Looks up base classes in other files.
+    bases: Option<Bases<'a>>,
     out: PythonFile,
 }
 
@@ -230,24 +287,37 @@ impl Reader<'_> {
         if !self.read_code {
             return;
         }
+        let (inherited_attributes, inherited_returns) = self.inherited(class);
         // Helpers can return what `setUpClass` assigned, and `setUpClass`
         // can assign what helpers return: each is read with the other known.
-        let unassigned = code::Attributes::new();
         let first = code::class_returns(
             &self.source,
             class,
-            Owner::Plain(&unassigned),
+            Owner::Plain(&inherited_attributes),
             &self.aliases,
+            &inherited_returns,
             &code::NO_RETURNS,
         );
-        let attributes = code::attributes(&self.source, class, &self.aliases, &first);
+        let attributes = code::attributes(
+            &self.source,
+            class,
+            &self.aliases,
+            &first,
+            &inherited_attributes,
+        );
         let returns = code::class_returns(
             &self.source,
             class,
             Owner::Plain(&attributes),
             &self.aliases,
+            &inherited_returns,
             &first,
         );
+        self.out.plain_classes.push(PlainClass {
+            name: class.name.as_str().to_string(),
+            attributes: records_of(&attributes),
+            returns: records_of(&returns),
+        });
         let helpers = code::helpers(class);
         for stmt in &class.body {
             if let Stmt::FunctionDef(def) = stmt {
@@ -717,6 +787,137 @@ fn attribute_name(target: &Expr) -> Option<Attribute> {
 
 /// `Name` or `a.b.Name`, as written; `None` for anything else, such as a
 /// call or a subscript.
+/// What a class's bases give it, the first base winning as in Python:
+/// a base defined earlier in this file, or one the file imports.
+impl Reader<'_> {
+    fn inherited(&self, class: &StmtClassDef) -> (code::Attributes, code::Returns) {
+        let mut attributes = code::Attributes::new();
+        let mut returns = code::Returns::new();
+        let bases: Vec<&Expr> = class
+            .arguments
+            .as_deref()
+            .map(|arguments| arguments.args.iter().collect())
+            .unwrap_or_default();
+        for base in bases.into_iter().rev() {
+            let Some(written) = dotted_name(base) else {
+                continue;
+            };
+            let found = self
+                .out
+                .plain_classes
+                .iter()
+                .rev()
+                .find(|known| known.name == written)
+                .cloned()
+                .or_else(|| {
+                    let full = self.full_name(&written)?;
+                    (self.bases?)(&full)
+                });
+            let Some(found) = found else {
+                continue;
+            };
+            for (name, records) in found.attributes {
+                attributes.insert(name, Some(code::Ty::Records(records.root, records.path)));
+            }
+            for (name, records) in found.returns {
+                returns.insert(name, Some(code::Ty::Records(records.root, records.path)));
+            }
+        }
+        (attributes, returns)
+    }
+
+    /// The full dotted name of a name as written: `TestStockCommon` or
+    /// `common.TestStockCommon`, through the file's imports.
+    fn full_name(&self, written: &str) -> Option<String> {
+        let (first, rest) = match written.split_once('.') {
+            Some((first, rest)) => (first, Some(rest)),
+            None => (written, None),
+        };
+        let full = self.imported.get(first)?;
+        Some(match rest {
+            Some(rest) => format!("{full}.{rest}"),
+            None => full.clone(),
+        })
+    }
+}
+
+/// The records each name holds, for those that hold records.
+fn records_of(types: &HashMap<String, Option<code::Ty>>) -> Vec<(String, Records)> {
+    let mut found: Vec<(String, Records)> = types
+        .iter()
+        .filter_map(|(name, ty)| match ty {
+            Some(code::Ty::Records(root, path)) => Some((
+                name.clone(),
+                Records {
+                    root: root.clone(),
+                    path: path.clone(),
+                },
+            )),
+            _ => None,
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// Every name the module-level imports of `body` bind, by full dotted
+/// name. Relative imports start from `package`; without it they are left
+/// out.
+fn imported(body: &[Stmt], package: Option<&str>) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    for stmt in body {
+        match stmt {
+            Stmt::Import(import) => {
+                for alias in &import.names {
+                    let module = alias.name.as_str();
+                    match &alias.asname {
+                        Some(asname) => {
+                            names.insert(asname.as_str().to_string(), module.to_string());
+                        }
+                        None => {
+                            let first = module.split('.').next().unwrap_or(module);
+                            names.insert(first.to_string(), first.to_string());
+                        }
+                    }
+                }
+            }
+            Stmt::ImportFrom(import) => {
+                let module = import.module.as_ref().map(|module| module.as_str());
+                let from = if import.level == 0 {
+                    module.map(str::to_string)
+                } else {
+                    let Some(package) = package else {
+                        continue;
+                    };
+                    let parts: Vec<&str> = package.split('.').collect();
+                    let up = import.level as usize - 1;
+                    if up >= parts.len() {
+                        continue;
+                    }
+                    let base = parts[..parts.len() - up].join(".");
+                    Some(match module {
+                        Some(module) => format!("{base}.{module}"),
+                        None => base,
+                    })
+                };
+                let Some(from) = from else {
+                    continue;
+                };
+                for alias in &import.names {
+                    let name = alias.name.as_str();
+                    if name == "*" {
+                        continue;
+                    }
+                    let bound = alias.asname.as_ref().map_or(name, |asname| asname.as_str());
+                    names.insert(bound.to_string(), format!("{from}.{name}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
 fn dotted_name(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Name(name) => Some(name.id.as_str().to_string()),

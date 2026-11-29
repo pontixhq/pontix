@@ -460,15 +460,17 @@ pub(super) fn attributes(
     class: &StmtClassDef,
     aliases: &Aliases,
     returns: &Returns,
+    inherited: &Attributes,
 ) -> Attributes {
     let mut attributes = Attributes::new();
     for stmt in &class.body {
         let Stmt::FunctionDef(def) = stmt else {
             continue;
         };
+        let known = overlay(inherited, &attributes);
         let assigned = {
             let context = Context {
-                owner: Owner::Plain(&attributes),
+                owner: Owner::Plain(&known),
                 aliases,
                 helpers: &NO_HELPERS,
                 returns,
@@ -483,7 +485,21 @@ pub(super) fn attributes(
             merge(&mut attributes, name, ty);
         }
     }
-    attributes
+    // What the class sets itself wins over what it inherits.
+    overlay(inherited, &attributes)
+}
+
+/// `base` with every entry of `top` put over it.
+pub(super) fn overlay<V: Clone>(
+    base: &HashMap<String, V>,
+    top: &HashMap<String, V>,
+) -> HashMap<String, V> {
+    let mut merged = base.clone();
+    merged.extend(
+        top.iter()
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
+    merged
 }
 
 /// Records `ty` for `name`; a name given two different types has none.
@@ -1366,11 +1382,13 @@ pub(super) fn class_returns(
     class: &StmtClassDef,
     owner: Owner<'_>,
     aliases: &Aliases,
+    inherited: &Returns,
     known: &Returns,
 ) -> Returns {
-    let mut found = known.clone();
+    let mut found = overlay(inherited, known);
     for _ in 0..2 {
-        let mut round = Returns::new();
+        // A method the class defines replaces the one it inherits.
+        let mut round = inherited.clone();
         for stmt in &class.body {
             if let Stmt::FunctionDef(def) = stmt {
                 let context = Context {
@@ -1916,6 +1934,91 @@ mod tests {
                 "mrp.production:lot_producing_id attr 15",
                 "mrp.production:lot_producing_id vals 16",
             ]
+        );
+    }
+
+    #[test]
+    fn test_cases_inherit_what_their_bases_hold_in_other_files() {
+        use crate::python::{ParseOptions, PlainClass, parse_python_in};
+        use pontix_core::Records;
+
+        let model = |name: &str| Records {
+            root: CodeRoot::Model(pontix_core::ModelName::new(name)),
+            path: Vec::new(),
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let bases = |full: &str| {
+            asked.borrow_mut().push(full.to_string());
+            match full {
+                "odoo.addons.stock.tests.common.TestStockCommon" => Some(PlainClass {
+                    name: "TestStockCommon".to_string(),
+                    attributes: vec![("picking".to_string(), model("stock.picking"))],
+                    returns: vec![("_create_move".to_string(), model("stock.move"))],
+                }),
+                "odoo.addons.custom_stock.tests.common.Common" => Some(PlainClass {
+                    name: "Common".to_string(),
+                    // The class below sets its own `picking`: its wins.
+                    attributes: vec![("picking".to_string(), model("res.partner"))],
+                    returns: Vec::new(),
+                }),
+                _ => None,
+            }
+        };
+        let source = [
+            "from odoo.addons.stock.tests import common as stock_common",
+            "from .common import Common",
+            "class TestMove(stock_common.TestStockCommon):",
+            "    def test_move(self):",
+            "        self.picking.move_ids_without_package",
+            "        self._create_move().name",
+            "class TestOwn(Common, TestMove):",
+            "    @classmethod",
+            "    def setUpClass(cls):",
+            "        cls.picking = cls.env['stock.picking'].create({})",
+            "    def test_own(self):",
+            "        self.picking.group_id",
+            "        self._create_move().procure_method",
+        ]
+        .join("\n");
+        let file = parse_python_in(
+            Path::new("custom_stock/tests/test_move.py"),
+            &source,
+            ParseOptions {
+                read_code: true,
+                package: Some("odoo.addons.custom_stock.tests"),
+                bases: Some(&bases),
+            },
+        );
+        assert_eq!(
+            show(&file.code_refs),
+            [
+                "stock.picking:move_ids_without_package attr 5",
+                "stock.move:name attr 6",
+                "stock.picking: attr 10",
+                "stock.picking:group_id attr 12",
+                // `TestMove` in this file passes on what it inherits.
+                "stock.move:procure_method attr 13",
+            ]
+        );
+        assert_eq!(
+            asked.into_inner(),
+            [
+                "odoo.addons.stock.tests.common.TestStockCommon",
+                "odoo.addons.custom_stock.tests.common.Common",
+            ]
+        );
+        let own = file
+            .plain_classes
+            .iter()
+            .find(|class| class.name == "TestOwn")
+            .expect("TestOwn is summed up");
+        assert_eq!(
+            own.attributes,
+            [("picking".to_string(), model("stock.picking"))]
+        );
+        assert_eq!(
+            own.returns,
+            [("_create_move".to_string(), model("stock.move"))]
         );
     }
 }

@@ -14,6 +14,7 @@ use crate::bases;
 use crate::files::{Root, whole_file};
 use crate::framework::Framework;
 use crate::load::{Class, PythonSource, load, load_tests};
+use crate::test_bases::TestBases;
 
 /// One Odoo module and what Odoo would load from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +91,9 @@ pub fn scan_with(
     };
     let mut seen = HashSet::new();
     let mut pending = Pending::default();
+    let mut roots = Vec::new();
+    // The addons path each module was found in, in `Addons::modules` order.
+    let mut module_roots = Vec::new();
     for addons_path in addons_paths {
         let root = match Root::new(addons_path) {
             Ok(root) => root,
@@ -98,6 +102,9 @@ pub fn scan_with(
                 continue;
             }
         };
+        roots.push(root);
+        let root_index = roots.len() - 1;
+        let root = &roots[root_index];
         let Ok(entries) = fs::read_dir(addons_path) else {
             addons
                 .diagnostics
@@ -116,7 +123,37 @@ pub fn scan_with(
                 version,
                 read_code,
             };
-            scan_module(&root, &module, &mut seen, &mut addons, &mut pending);
+            let before = addons.modules.len();
+            scan_module(root, &module, &mut seen, &mut addons, &mut pending);
+            if addons.modules.len() > before {
+                module_roots.push((root_index, read_code));
+            }
+        }
+    }
+    // Tests are read once every module is found: a test case may inherit a
+    // class from another module's tests, such as `TestStockCommon`.
+    let bases = TestBases::new(addons.modules.iter().zip(&module_roots).map(
+        |(module, (root, _))| {
+            (
+                module.name.as_str().to_string(),
+                &roots[*root],
+                module.path.clone(),
+            )
+        },
+    ));
+    let lookup = |full: &str| bases.class(full);
+    let tests: Vec<_> = addons
+        .modules
+        .iter()
+        .zip(&module_roots)
+        .map(|(module, (root, read_code))| {
+            read_code.then(|| load_tests(&roots[*root], &module.path, &module.name, &lookup))
+        })
+        .collect();
+    for (module, tests) in addons.modules.iter_mut().zip(tests) {
+        if let Some((test_refs, test_records)) = tests {
+            module.test_refs = test_refs;
+            module.xmlid_refs.extend(test_records);
         }
     }
     // Bases may live in any module, so candidates are decided last.
@@ -201,13 +238,6 @@ fn scan_module(
             .collect(),
     );
     let data = data_files(root, dir, &manifest, &mut addons.diagnostics);
-    let (test_refs, test_records) = if found.read_code {
-        load_tests(root, dir, &name)
-    } else {
-        Default::default()
-    };
-    let mut xmlid_refs = loaded.xmlid_refs;
-    xmlid_refs.extend(test_records);
     addons.modules.push(Module {
         name,
         path: dir.to_path_buf(),
@@ -216,9 +246,10 @@ fn scan_module(
         python_files: loaded.files,
         // Filled in once candidates are resolved.
         models: Vec::new(),
-        xmlid_refs,
+        xmlid_refs: loaded.xmlid_refs,
         code_refs: loaded.code_refs,
-        test_refs,
+        // Filled in once every module is found.
+        test_refs: Vec::new(),
         data,
     });
 }
@@ -744,5 +775,74 @@ mod tests {
         let addons = scan_with(&paths, OdooVersion::V19, options);
         assert!(addons.modules[0].models[0].methods[0].code_refs.is_empty());
         assert_eq!(ref_paths(&addons.modules[1].test_refs), ["email", ""]);
+    }
+
+    #[test]
+    fn test_cases_inherit_classes_from_other_modules_tests() {
+        let core = Tree::new();
+        core.module("stock", "")
+            .write("stock/tests/__init__.py", "")
+            .write(
+                "stock/tests/common.py",
+                lines(&[
+                    "from odoo.tests import TransactionCase",
+                    "class TestStockCommon(TransactionCase):",
+                    "    @classmethod",
+                    "    def setUpClass(cls):",
+                    "        cls.picking = cls.env['stock.picking'].create({})",
+                    "    def _move(self):",
+                    "        return self.env['stock.move'].create({})",
+                ]),
+            );
+        let custom = Tree::new();
+        custom
+            .module("m", "")
+            .write("m/tests/__init__.py", "from . import common, test_m\n")
+            .write(
+                "m/tests/common.py",
+                lines(&[
+                    "from odoo.addons.stock.tests.common import TestStockCommon",
+                    "class Common(TestStockCommon):",
+                    "    @classmethod",
+                    "    def setUpClass(cls):",
+                    "        super().setUpClass()",
+                    "        cls.partner = cls.env['res.partner'].create({})",
+                ]),
+            )
+            .write(
+                "m/tests/test_m.py",
+                lines(&[
+                    "from .common import Common",
+                    "class TestM(Common):",
+                    "    def test_one(self):",
+                    "        self.picking.move_ids_without_package",
+                    "        self.partner.mobile",
+                    "        self._move().name",
+                ]),
+            );
+        let paths = [core.path(), custom.path()];
+        let options = ScanOptions {
+            read_code_in: &paths[1..],
+        };
+        let addons = scan_with(&paths, OdooVersion::V19, options);
+        // The core module's tests are not read for refs of their own.
+        assert!(addons.modules[0].test_refs.is_empty());
+        let models: Vec<String> = addons.modules[1]
+            .test_refs
+            .iter()
+            .filter(|found| !found.path.is_empty() && found.how != pontix_core::CodeUse::Call)
+            .map(|found| match &found.root {
+                pontix_core::CodeRoot::Model(model) => format!("{model}.{}", found.path.join(".")),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            models,
+            [
+                "stock.picking.move_ids_without_package",
+                "res.partner.mobile",
+                "stock.move.name",
+            ]
+        );
     }
 }

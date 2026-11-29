@@ -19,6 +19,7 @@ mod install;
 mod load;
 pub mod registry;
 mod scan;
+mod test_bases;
 pub mod views;
 
 pub use assets::{Assets, Resolved, TemplateLookup};

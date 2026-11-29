@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use pontix_core::{
     CodeRef, CodeRoot, Diagnostic, DiagnosticKind, ModelDef, ModuleName, RefKind, XmlRef,
 };
-use pontix_parsers::{Candidate, Import, parse_python_with};
+use pontix_parsers::{Bases, Candidate, Import, ParseOptions, parse_python_in};
 
 use crate::files::Root;
 
@@ -58,6 +58,7 @@ pub(crate) fn load(root: &Root, module_dir: &Path, module: &ModuleName, read_cod
         module_dir,
         module: module.as_str(),
         read_code,
+        bases: None,
         within: None,
         visited: HashSet::new(),
         bound_names: HashMap::new(),
@@ -72,10 +73,13 @@ pub(crate) fn load(root: &Root, module_dir: &Path, module: &ModuleName, read_cod
 /// models of the module, so only what their code opens through `env`
 /// counts, along with the records they `env.ref`; what could not be read is
 /// not the module's problem and is not reported.
+///
+/// `bases` finds the classes test cases inherit from other files.
 pub(crate) fn load_tests(
     root: &Root,
     module_dir: &Path,
     module: &ModuleName,
+    bases: Bases<'_>,
 ) -> (Vec<CodeRef>, Vec<XmlRef>) {
     let tests = module_dir.join("tests");
     let mut loader = Loader {
@@ -83,6 +87,7 @@ pub(crate) fn load_tests(
         module_dir,
         module: module.as_str(),
         read_code: true,
+        bases: Some(bases),
         within: Some(tests.clone()),
         visited: HashSet::new(),
         bound_names: HashMap::new(),
@@ -137,6 +142,8 @@ struct Loader<'a> {
     module_dir: &'a Path,
     module: &'a str,
     read_code: bool,
+    /// Finds base classes in other files, for test cases.
+    bases: Option<Bases<'a>>,
     /// Files outside this directory are not read, when set.
     within: Option<PathBuf>,
     visited: HashSet<PathBuf>,
@@ -168,7 +175,24 @@ impl Loader<'_> {
             Ok(source) => source,
             Err(diagnostic) => return self.out.diagnostics.push(diagnostic),
         };
-        let parsed = parse_python_with(path, &source, self.read_code);
+        let dotted = self.dotted(path);
+        let is_package = path.file_name().is_some_and(|name| name == "__init__.py");
+        let package = if is_package {
+            dotted.clone()
+        } else {
+            dotted
+                .rsplit_once('.')
+                .map_or_else(|| dotted.clone(), |(package, _)| package.to_string())
+        };
+        let parsed = parse_python_in(
+            path,
+            &source,
+            ParseOptions {
+                read_code: self.read_code,
+                package: Some(&package),
+                bases: self.bases,
+            },
+        );
         self.bound_names.insert(canonical, parsed.bound_names);
         self.out.files.push(path.to_path_buf());
         self.out.diagnostics.extend(parsed.diagnostics);
@@ -177,8 +201,8 @@ impl Loader<'_> {
 
         let index = self.out.sources.len();
         self.out.sources.push(PythonSource {
-            dotted: self.dotted(path),
-            is_package: path.file_name().is_some_and(|name| name == "__init__.py"),
+            dotted,
+            is_package,
             imports: parsed.imports.clone(),
             models: parsed.models.iter().map(|m| m.class_name.clone()).collect(),
         });

@@ -22,7 +22,10 @@ pub use manifest::{ManifestFile, parse_manifest};
 pub use python::framework::{
     Binding, BindingKind, ConfigKey, FrameworkClass, FrameworkFile, Member, parse_framework,
 };
-pub use python::{Candidate, Import, PythonFile, parse_python, parse_python_with};
+pub use python::{
+    Bases, Candidate, Import, ParseOptions, PlainClass, PythonFile, parse_python, parse_python_in,
+    parse_python_with,
+};
 pub use qweb::{Chain, QwebExpr, format_expressions, read_expression};
 pub use release::release_version;
 pub use xml::{TemplatesFile, XmlFile, parse_templates, parse_xml};
