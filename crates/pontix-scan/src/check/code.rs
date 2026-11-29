@@ -16,7 +16,7 @@ use super::{Checker, find_method_in, method_defs};
 /// returning what another helper returns, and so on.
 const RETURN_DEPTH: usize = 8;
 use crate::path::{Walk, lookup, reach, walk};
-use crate::{ApiUse, ConfigRead, Evidence, ModelUse, PathUse, Problem, Since};
+use crate::{ApiUse, ConfigKindChange, ConfigRead, Evidence, ModelUse, PathUse, Problem, Since};
 
 impl Checker<'_, '_, '_, '_> {
     /// What the module's functions, non-model classes and tests use.
@@ -199,8 +199,8 @@ impl Checker<'_, '_, '_, '_> {
     /// it, the target does not, and the module does not set it itself.
     fn config_key(&mut self, found: &CodeRef, in_tests: bool) {
         let how = match found.how {
-            CodeUse::ConfigItem => ConfigRead::Item,
-            CodeUse::ConfigGet => ConfigRead::Get,
+            CodeUse::ConfigItem | CodeUse::ConfigItemTested => ConfigRead::Item,
+            CodeUse::ConfigGet | CodeUse::ConfigGetTested => ConfigRead::Get,
             _ => return,
         };
         let Some(key) = found.path.first() else {
@@ -216,8 +216,35 @@ impl Checker<'_, '_, '_, '_> {
         let Lookup::Found(before) = source.config_key(key) else {
             return;
         };
-        if target.config_key(key) != Lookup::Missing {
-            return;
+        match target.config_key(key) {
+            Lookup::Missing => {}
+            Lookup::Found(after) => {
+                // A value only tested reads the same whatever it holds.
+                let tested = matches!(
+                    found.how,
+                    CodeUse::ConfigItemTested | CodeUse::ConfigGetTested
+                );
+                if !tested
+                    && let (Some(from), Some(to)) =
+                        (source.config_kind(key), target.config_kind(key))
+                    && from != to
+                {
+                    let evidence = Evidence {
+                        before: Some(before.location),
+                        after: Some(after.location),
+                        rule: None,
+                    };
+                    let change = ConfigKindChange {
+                        key: key.clone(),
+                        from,
+                        to,
+                    };
+                    let problem = Problem::ConfigKeyKind { change, in_tests };
+                    self.push(&found.location, problem, Since::Upgrade, evidence);
+                }
+                return;
+            }
+            Lookup::Unknown => return,
         }
         let evidence = Evidence {
             before: Some(before.location),

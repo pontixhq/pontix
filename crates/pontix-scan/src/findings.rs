@@ -8,7 +8,7 @@ use pontix_core::{
     Severity, Suggestion,
 };
 
-use crate::{ApiUse, ConfigRead, Issue, ModelUse, PathUse, Problem, Scan, Since};
+use crate::{ApiUse, ConfigKindChange, ConfigRead, Issue, ModelUse, PathUse, Problem, Scan, Since};
 
 /// What Pontix does not check yet. A report always lists them, so that no
 /// finding never reads as safe.
@@ -182,6 +182,19 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 severity,
                 ..plain(PtxCode::A104, format!("config['{key}']"), message)
             }
+        }
+        Problem::ConfigKeyKind { change, in_tests } => {
+            let ConfigKindChange { key, from, to } = change;
+            let tests = if *in_tests { " in tests" } else { "" };
+            plain(
+                PtxCode::A105,
+                format!("config['{key}']"),
+                format!(
+                    "The configuration key '{key}' holds {to} in {target}, not {from}: code{tests} that reads it as {from} breaks or behaves differently.",
+                    from = from.as_str(),
+                    to = to.as_str(),
+                ),
+            )
         }
         Problem::ModelNameChanges { class, from, to } => plain(
             PtxCode::M004,
@@ -552,7 +565,11 @@ fn code_use(how: CodeUse) -> &'static str {
         CodeUse::FieldString => "field name in a string",
         CodeUse::Call => "method call",
         CodeUse::Import => "import",
-        CodeUse::ConfigItem | CodeUse::ConfigGet | CodeUse::ConfigSet => "configuration key",
+        CodeUse::ConfigItem
+        | CodeUse::ConfigGet
+        | CodeUse::ConfigSet
+        | CodeUse::ConfigItemTested
+        | CodeUse::ConfigGetTested => "configuration key",
     }
 }
 

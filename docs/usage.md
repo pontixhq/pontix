@@ -341,6 +341,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target. |
 | PTX-A103 | warning | A field's `search=` method waits for `'='`, `'!='` or `'<>'`, handles neither `'in'` nor `'not in'`, and never returns `NotImplemented`: Odoo 19 normalizes conditions before calling it, so the search takes another branch or fails. |
 | PTX-A104 | error | A server configuration key the module reads is no longer declared by the target (`config['demo']`, `config['root_path']`): `config[...]` raises `KeyError`; `config.get(...)` (a warning) silently gives its default. |
+| PTX-A105 | warning | A server configuration key the module reads holds another kind of value in the target, such as `db_name`, `addons_path` or `server_wide_modules`: text in 18.0, a list in 19.0. A value only tested (`"x" in config[...]`, `if config[...]:`) is not reported. |
 | PTX-J101 | error | A web client module the module imports (`@web/...`) is gone: the module's JavaScript fails to load. |
 | PTX-J102 | error | A name the module imports is no longer exported by its web client module: it is `undefined`. |
 | PTX-J201 | error | An OWL template the module inherits (`t-inherit`) is gone. |
@@ -378,9 +379,10 @@ The severity is the one a finding gets when the upgrade causes it.
   `odoo.osv`, `BaseModel` methods), against the framework of each version;
   and the server configuration keys the code reads (`config["key"]`,
   `config.get("key")`, also at module level), against the keys
-  `odoo/tools/config.py` declares in each version. A key only your
-  configuration file adds, or one your module sets itself, is never
-  reported.
+  `odoo/tools/config.py` declares in each version, with the kind of value
+  each holds (text, a list, a dict) when that file makes it certain. A key
+  only your configuration file adds, or one your module sets itself, is
+  never reported.
 - **XML and CSV data**: records and their fields, external ids (`ref`,
   `eval`, `groups`, `%(...)d`, `:id` and `/id` columns of CSV files such
   as `ir.model.access.csv`), view fields, the fields that view

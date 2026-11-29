@@ -70,6 +70,9 @@ pub enum PtxCode {
     /// declared by the target: `config["key"]` raises `KeyError`, and
     /// `config.get("key")` gives its default.
     A104,
+    /// A key of the server configuration the module reads holds another
+    /// kind of value in the target, such as text becoming a list.
+    A105,
     /// A web client module the module imports is gone.
     J101,
     /// A name the module imports from a web client module is no longer
@@ -129,6 +132,7 @@ impl PtxCode {
             Self::A102 => "PTX-A102",
             Self::A103 => "PTX-A103",
             Self::A104 => "PTX-A104",
+            Self::A105 => "PTX-A105",
             Self::J101 => "PTX-J101",
             Self::J102 => "PTX-J102",
             Self::J201 => "PTX-J201",
@@ -155,6 +159,7 @@ impl PtxCode {
             | Self::P404
             | Self::A102
             | Self::A103
+            | Self::A105
             | Self::J301
             | Self::T802
             | Self::R602
@@ -175,6 +180,7 @@ impl PtxCode {
             | Self::P403
             | Self::P404
             | Self::A103
+            | Self::A105
             | Self::J301 => Category::Behavior,
             Self::M003 => Category::Housekeeping,
             _ => Category::CodeBreak,

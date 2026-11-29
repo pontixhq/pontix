@@ -7,6 +7,7 @@
 //! function does (a statement of its body, not one inside a condition), or
 //! a docstring that starts with "Deprecated".
 
+pub use super::config::ConfigKey;
 use std::path::Path;
 
 use pontix_core::Location;
@@ -33,7 +34,7 @@ pub struct FrameworkFile {
     pub parsed: bool,
     /// For `odoo.tools.config` only: the keys of the server configuration
     /// it declares, with where, in source order.
-    pub config_keys: Vec<(String, Location)>,
+    pub config_keys: Vec<ConfigKey>,
 }
 
 /// A name a module binds.

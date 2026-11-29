@@ -20,7 +20,7 @@ pub use csv::{CsvFile, parse_csv};
 pub use js::parse_js;
 pub use manifest::{ManifestFile, parse_manifest};
 pub use python::framework::{
-    Binding, BindingKind, FrameworkClass, FrameworkFile, Member, parse_framework,
+    Binding, BindingKind, ConfigKey, FrameworkClass, FrameworkFile, Member, parse_framework,
 };
 pub use python::{Candidate, Import, PythonFile, parse_python, parse_python_with};
 pub use qweb::{Chain, QwebExpr, format_expressions, read_expression};

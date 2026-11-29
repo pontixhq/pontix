@@ -26,8 +26,8 @@ pub use findings::{NOT_COVERED, Report, report};
 use std::collections::BTreeSet;
 
 use pontix_core::{
-    ChangeSet, CodeUse, Confidence, DiagnosticKind, FieldName, FieldType, Location, ModelName,
-    ModuleName, RefKind, Storage,
+    ChangeSet, CodeUse, Confidence, ConfigKind, DiagnosticKind, FieldName, FieldType, Location,
+    ModelName, ModuleName, RefKind, Storage,
 };
 use pontix_index::{Addons, InstallOptions, install_with};
 
@@ -409,6 +409,27 @@ pub enum Problem {
         /// Whether it is read in the module's tests.
         in_tests: bool,
     },
+    /// A key of the server configuration the module reads holds another
+    /// kind of value in the target.
+    ConfigKeyKind {
+        /// The key and its kind in each version.
+        change: ConfigKindChange,
+        /// Whether it is read in the module's tests.
+        in_tests: bool,
+    },
+}
+
+/// A key of the server configuration the module reads holds another kind
+/// of value in the target, such as `db_name`: text in 18.0, a list since
+/// 19.0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigKindChange {
+    /// The key.
+    pub key: String,
+    /// What it held in the version upgraded from.
+    pub from: ConfigKind,
+    /// What it holds in the target.
+    pub to: ConfigKind,
 }
 
 /// How a module reads a configuration key.

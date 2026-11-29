@@ -2113,3 +2113,81 @@ fn what_a_method_returns_is_followed_when_every_definition_agrees() {
     // One returning other records makes the definitions disagree.
     assert_eq!(gone_at(Some(own(&[]))), Vec::<u32>::new());
 }
+
+#[test]
+fn configuration_keys_that_hold_another_kind_of_value_are_reported() {
+    use pontix_core::{ConfigKind, PtxCode, Severity};
+
+    let config = |options: &str| {
+        framework_of(&[
+            ("odoo/__init__.py", ""),
+            ("odoo/tools/__init__.py", "from .config import config\n"),
+            (
+                "odoo/tools/config.py",
+                &format!(
+                    "class configmanager:\n    def _build_cli(self):\n{options}\nconfig = configmanager()\n"
+                ),
+            ),
+        ])
+    };
+    let (_old, old) = config(
+        "        group.add_option('-d', '--database', dest='db_name')\n        group.add_option('--workers', dest='workers', type='int')\n        group.add_option('--pidfile', dest='pidfile')",
+    );
+    let (_new, new) = config(
+        "        group.add_option('-d', '--database', dest='db_name', type='comma')\n        group.add_option('--workers', dest='workers', type='int')\n        group.add_option('--pidfile', dest='pidfile', type='mystery')",
+    );
+    let key = |key: &str, how: CodeUse, line: u32| code_ref(CodeRoot::Config, &[key], how, line);
+    let code = |mut addons: Addons, framework: pontix_index::Framework| {
+        addons.framework = framework;
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.code_refs = vec![
+            key("db_name", CodeUse::ConfigItem, 80),
+            // Same kind in both.
+            key("workers", CodeUse::ConfigGet, 81),
+            // Its kind in the target is not certain.
+            key("pidfile", CodeUse::ConfigGet, 82),
+            // Only tested: `"x" in config["db_name"]` reads the same.
+            key("db_name", CodeUse::ConfigItemTested, 83),
+        ];
+        custom.test_refs = vec![key("db_name", CodeUse::ConfigGet, 90)];
+        addons
+    };
+    let scan = scan(
+        &code(source(), old),
+        &code(target(), new),
+        &[ModuleName::new("custom_sale")],
+        &[],
+    );
+    let changed: Vec<(u32, Problem)> = in_code(scan.issues.clone())
+        .into_iter()
+        .filter(|issue| matches!(issue.problem, Problem::ConfigKeyKind { .. }))
+        .map(|issue| (issue.at.line.get(), issue.problem))
+        .collect();
+    let db_name = |in_tests: bool| Problem::ConfigKeyKind {
+        change: ConfigKindChange {
+            key: "db_name".to_string(),
+            from: ConfigKind::Text,
+            to: ConfigKind::List,
+        },
+        in_tests,
+    };
+    assert_eq!(changed, [(80, db_name(false)), (90, db_name(true))]);
+    let findings: Vec<(PtxCode, Severity, String)> = report(&scan)
+        .findings
+        .into_iter()
+        .filter(|finding| finding.code == PtxCode::A105)
+        .map(|finding| (finding.code, finding.severity, finding.message))
+        .collect();
+    assert_eq!(
+        findings,
+        [(
+            PtxCode::A105,
+            Severity::Warning,
+            "The configuration key 'db_name' holds a list in 19.0, not text: code that reads it as text breaks or behaves differently.".to_string()
+        )]
+    );
+}

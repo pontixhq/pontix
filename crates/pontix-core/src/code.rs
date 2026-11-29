@@ -32,6 +32,34 @@ pub enum CodeRoot {
     Returned(Box<Returned>),
 }
 
+/// What a key of the server configuration holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConfigKind {
+    /// A string, such as `"db1"` or `"base,web"`.
+    Text,
+    /// A list, such as `["db1"]`.
+    List,
+    /// A dict, such as the modules to install.
+    Dict,
+    /// An integer or a float.
+    Number,
+    /// `True` or `False`.
+    Bool,
+}
+
+impl ConfigKind {
+    /// How a person names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::List => "a list",
+            Self::Dict => "a dict",
+            Self::Number => "a number",
+            Self::Bool => "a boolean",
+        }
+    }
+}
+
 /// Records reached from a root through fields.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Records {
@@ -76,6 +104,11 @@ pub enum CodeUse {
     ConfigGet,
     /// Sets a configuration key, `config["key"] = value`.
     ConfigSet,
+    /// [`CodeUse::ConfigItem`] whose value is only tested:
+    /// `"x" in config["key"]`, `if config["key"]:`.
+    ConfigItemTested,
+    /// [`CodeUse::ConfigGet`] whose value is only tested.
+    ConfigGetTested,
 }
 
 /// A chain of fields Python code goes through, from a root whose model is

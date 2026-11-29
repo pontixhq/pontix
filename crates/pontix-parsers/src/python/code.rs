@@ -430,6 +430,7 @@ pub(super) fn module_config(
         returns: &NO_RETURNS,
     };
     let mut code = Code::bare(source, context);
+    code.tested = tested(body);
     code.bind_body(body);
     for stmt in body {
         if !matches!(stmt, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
@@ -517,6 +518,9 @@ struct Code<'a, 's> {
     returns: &'a Returns,
     /// Local names that only ever hold a test `Form`.
     forms: HashSet<String>,
+    /// Where expressions start whose value is only tested: in a condition
+    /// or on the right of `in`.
+    tested: HashSet<TextSize>,
     /// What was found, with where it starts.
     out: Vec<(TextSize, CodeRef)>,
 }
@@ -552,6 +556,7 @@ impl<'a, 's> Code<'a, 's> {
             dict_vars,
             returns: context.returns,
             forms: HashSet::new(),
+            tested: tested(&def.body),
             out: Vec::new(),
         }
     }
@@ -569,6 +574,7 @@ impl<'a, 's> Code<'a, 's> {
             dict_vars: HashMap::new(),
             returns: context.returns,
             forms: HashSet::new(),
+            tested: HashSet::new(),
             out: Vec::new(),
         }
     }
@@ -923,6 +929,9 @@ impl<'a, 's> Code<'a, 's> {
                     Some(Ty::Framework(full)) if is_config(&full) => {
                         if let Some(key) = literal(&subscript.slice) {
                             let how = match subscript.ctx {
+                                ExprContext::Load if self.tested.contains(&expr.start()) => {
+                                    CodeUse::ConfigItemTested
+                                }
                                 ExprContext::Load => CodeUse::ConfigItem,
                                 _ => CodeUse::ConfigSet,
                             };
@@ -966,12 +975,12 @@ impl<'a, 's> Code<'a, 's> {
             && method == "get"
             && let Some(key) = call.arguments.args.first().and_then(literal)
         {
-            self.emit(
-                CodeRoot::Config,
-                vec![key.to_string()],
-                CodeUse::ConfigGet,
-                expr.start(),
-            );
+            let how = if self.tested.contains(&expr.start()) {
+                CodeUse::ConfigGetTested
+            } else {
+                CodeUse::ConfigGet
+            };
+            self.emit(CodeRoot::Config, vec![key.to_string()], how, expr.start());
         }
         if let Some(Ty::Records(root, path)) = &receiver {
             // `records.env(...)` calls the environment, not a method.
@@ -1255,6 +1264,69 @@ fn names(target: &Expr) -> Vec<String> {
     }
 }
 
+/// Where the expressions of `body` start whose value is only tested: a
+/// condition (`if`, `while`, `assert`, `x if c else y`, also through `and`,
+/// `or` and `not`) or the container of `in` and `not in`.
+fn tested(body: &[Stmt]) -> HashSet<TextSize> {
+    struct Tested(HashSet<TextSize>);
+    impl Tested {
+        fn condition(&mut self, expr: &Expr) {
+            self.0.insert(expr.start());
+            match expr {
+                Expr::BoolOp(boolop) => {
+                    for value in &boolop.values {
+                        self.condition(value);
+                    }
+                }
+                Expr::UnaryOp(unary) if unary.op == ruff_python_ast::UnaryOp::Not => {
+                    self.condition(&unary.operand);
+                }
+                _ => {}
+            }
+        }
+    }
+    impl<'e> Visitor<'e> for Tested {
+        fn visit_stmt(&mut self, stmt: &'e Stmt) {
+            match stmt {
+                Stmt::If(if_stmt) => {
+                    self.condition(&if_stmt.test);
+                    for clause in &if_stmt.elif_else_clauses {
+                        if let Some(test) = &clause.test {
+                            self.condition(test);
+                        }
+                    }
+                }
+                Stmt::While(while_stmt) => self.condition(&while_stmt.test),
+                Stmt::Assert(assert) => self.condition(&assert.test),
+                _ => {}
+            }
+            walk_stmt(self, stmt);
+        }
+        fn visit_expr(&mut self, expr: &'e Expr) {
+            match expr {
+                Expr::If(if_exp) => self.condition(&if_exp.test),
+                Expr::Compare(compare)
+                    if compare.ops.iter().all(|op| {
+                        matches!(
+                            op,
+                            ruff_python_ast::CmpOp::In | ruff_python_ast::CmpOp::NotIn
+                        )
+                    }) =>
+                {
+                    for comparator in compare.comparators() {
+                        self.0.insert(comparator.start());
+                    }
+                }
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut found = Tested(HashSet::new());
+    found.visit_body(body);
+    found.0
+}
+
 fn is_form_call(expr: &Expr) -> bool {
     matches!(expr, Expr::Call(call) if matches!(&*call.func, Expr::Name(name) if name.id.as_str() == "Form"))
 }
@@ -1432,6 +1504,8 @@ mod tests {
                     CodeUse::Import => "import",
                     CodeUse::ConfigItem => "item",
                     CodeUse::ConfigGet => "get",
+                    CodeUse::ConfigItemTested => "item-tested",
+                    CodeUse::ConfigGetTested => "get-tested",
                     CodeUse::ConfigSet => "set",
                 };
                 format!("{root}:{} {how} {}", r.path.join("."), r.location.line)
@@ -1691,6 +1765,8 @@ mod tests {
                 "    tools.config.get(name)",
                 "    other = {}",
                 "    other['demo']",
+                "    if config.get('proxy_mode') and 'x' in config.get('server_wide_modules'):",
+                "        return config['db_name'].split(',')",
             ]
             .join("\n"),
         );
@@ -1703,10 +1779,14 @@ mod tests {
         assert_eq!(
             show_all(&config),
             [
-                "config:without_demo get 4",
+                // Only tested: reads the same whatever the value holds.
+                "config:without_demo get-tested 4",
                 "config:root_path item 7",
                 "config:language get 8",
                 "config:my_own_key set 9",
+                "config:proxy_mode get-tested 13",
+                "config:server_wide_modules get-tested 13",
+                "config:db_name item 14",
             ]
         );
     }

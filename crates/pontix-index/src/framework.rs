@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pontix_core::Location;
+use pontix_core::{ConfigKind, Location};
 use pontix_parsers::{BindingKind, FrameworkClass, FrameworkFile, parse_framework};
 
 use crate::files::Root;
@@ -107,15 +107,27 @@ impl Framework {
             .file
             .config_keys
             .iter()
-            .find(|(known, _)| known == key)
+            .find(|known| known.name == key)
         {
-            Some((_, location)) => Lookup::Found(Api {
-                location: location.clone(),
+            Some(found) => Lookup::Found(Api {
+                location: found.location.clone(),
                 deprecated: None,
                 module: false,
             }),
             None => Lookup::Missing,
         }
+    }
+
+    /// What a key of the server configuration holds, when
+    /// `odoo/tools/config.py` makes it certain.
+    pub fn config_kind(&self, key: &str) -> Option<ConfigKind> {
+        self.modules
+            .get("odoo.tools.config")?
+            .file
+            .config_keys
+            .iter()
+            .find(|known| known.name == key)?
+            .kind
     }
 
     /// A method or attribute every model inherits from `BaseModel`.
