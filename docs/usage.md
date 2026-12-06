@@ -341,7 +341,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-F205 | warning | A core field the module declares again is gone from core: it is now a field of its own. |
 | PTX-F206 | warning | A field is declared with a parameter its field class no longer knows (`auto_join` in 19.0): Odoo ignores it, with a warning. |
 | PTX-P401 | error | A core method the module overrides with `super()` is gone. |
-| PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change; error when the override passes a dropped one to `super()` by keyword). |
+| PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change; error when the override passes a dropped one to `super()` by keyword, or when core calls it with a new keyword the override does not take). |
 | PTX-P403 | warning | A core method the module overrides does something else: check the override (info when it calls `super()`). |
 | PTX-P404 | warning | A core method the module overrides without `super()` is gone. |
 | PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone. |

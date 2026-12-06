@@ -193,6 +193,10 @@ pub struct MethodDef {
     /// Names it passes by keyword where it calls itself on `super()`:
     /// `super().write(vals=vals)` in `write` gives `vals`.
     pub super_keywords: Vec<String>,
+    /// The methods it calls by name with keywords, and those keywords:
+    /// `moves._action_confirm(create_proc=False)` gives
+    /// `("_action_confirm", "create_proc")`.
+    pub keyword_calls: Vec<(String, String)>,
     /// Field paths its `@api.depends`, `@api.onchange` and `@api.constrains`
     /// decorators name.
     pub field_paths: Vec<FieldPaths>,

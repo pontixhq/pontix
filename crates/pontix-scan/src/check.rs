@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
     ApiDecorator, ChangeSet, CodeRoot, CodeUse, DiagnosticKind, Element, FieldDef, FieldName,
-    Location, MethodDef, ModelDef, ModelKind, ModelName, ModuleName, Record, RefKind, Rename, View,
-    Written, XmlRef,
+    Location, MethodDef, ModelBase, ModelDef, ModelKind, ModelName, ModuleName, Record, RefKind,
+    Rename, View, Written, XmlRef,
 };
 use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
@@ -56,6 +56,8 @@ pub(crate) struct Side<'i, 'a> {
     views: Views<'a>,
     /// The web client code, the upgraded modules' included.
     assets: Assets<'a>,
+    /// What core methods call by name with keywords.
+    keyword_calls: BTreeSet<(&'a str, &'a str)>,
 }
 
 impl<'i, 'a> Side<'i, 'a> {
@@ -74,6 +76,14 @@ impl<'i, 'a> Side<'i, 'a> {
             framework,
             views: Views::new(full),
             assets: Assets::new(full),
+            keyword_calls: core
+                .modules
+                .iter()
+                .flat_map(|module| &module.models)
+                .flat_map(|model| &model.methods)
+                .flat_map(|method| &method.keyword_calls)
+                .map(|(called, keyword)| (called.as_str(), keyword.as_str()))
+                .collect(),
         }
     }
 }
@@ -404,6 +414,15 @@ impl Checker<'_, '_, '_, '_> {
                     ApiDecorator::Constrains => PathUse::Constrains(method),
                 };
                 for path in &paths.paths {
+                    // A mixin names fields the models inheriting it declare:
+                    // Odoo checks them there, so only what reached in the
+                    // source version can break.
+                    if def.base == ModelBase::Abstract
+                        && walk(&self.versions.source.models, self.scope.0, &name, path)
+                            != Walk::Reaches
+                    {
+                        continue;
+                    }
                     self.path(&name, path, how(method.name.clone()), &paths.location);
                 }
             }
@@ -989,6 +1008,18 @@ impl Checker<'_, '_, '_, '_> {
                 .filter(|keyword| !takes_any && !first_after.params.contains(keyword))
                 .cloned()
                 .collect();
+            let override_takes_any = method.params.iter().any(|param| param.starts_with("**"));
+            let target_calls = &self.versions.target.keyword_calls;
+            let called_missing = first_after
+                .params
+                .iter()
+                .filter(|param| {
+                    !override_takes_any
+                        && !method.params.contains(param)
+                        && target_calls.contains(&(method.name.as_str(), param.as_str()))
+                })
+                .cloned()
+                .collect();
             self.push(
                 &method.location,
                 Problem::OverriddenMethodParams {
@@ -997,6 +1028,7 @@ impl Checker<'_, '_, '_, '_> {
                     from: first_before.params.clone(),
                     to: first_after.params.clone(),
                     passed_gone,
+                    called_missing,
                 },
                 Since::Upgrade,
                 evidence.clone(),

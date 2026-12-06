@@ -333,31 +333,36 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             from,
             to,
             passed_gone,
-        } => Classified {
-            severity: if passed_gone.is_empty() {
-                only_renamed(from, to).then_some(Severity::Info)
-            } else {
-                Some(Severity::Error)
-            },
-            ..plain(
-                PtxCode::P402,
-                format!("{model}.{method}"),
-                if passed_gone.is_empty() {
-                    format!(
-                        "Overridden method {model}.{method} takes ({}) in {target} core, not ({}).",
-                        to.join(", "),
-                        from.join(", ")
-                    )
+            called_missing,
+        } => {
+            let mut message = format!(
+                "Overridden method {model}.{method} takes ({}) in {target} core, not ({})",
+                to.join(", "),
+                from.join(", ")
+            );
+            if !passed_gone.is_empty() {
+                message += &format!(
+                    ": super() is passed {} by keyword and raises TypeError",
+                    passed_gone.join(", ")
+                );
+            }
+            if !called_missing.is_empty() {
+                message += &format!(
+                    "{} {target} core calls it with {} by keyword, which the override does not take: TypeError",
+                    if passed_gone.is_empty() { ":" } else { ";" },
+                    called_missing.join(", ")
+                );
+            }
+            message.push('.');
+            Classified {
+                severity: if passed_gone.is_empty() && called_missing.is_empty() {
+                    only_renamed(from, to).then_some(Severity::Info)
                 } else {
-                    format!(
-                        "Overridden method {model}.{method} takes ({}) in {target} core, not ({}): super() is passed {} by keyword and raises TypeError.",
-                        to.join(", "),
-                        from.join(", "),
-                        passed_gone.join(", ")
-                    )
+                    Some(Severity::Error)
                 },
-            )
-        },
+                ..plain(PtxCode::P402, format!("{model}.{method}"), message)
+            }
+        }
         Problem::OverriddenMethodBody {
             model,
             method,

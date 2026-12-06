@@ -50,6 +50,7 @@ fn method(file: &str, name: &str, params: &[&str], fingerprint: u64, line: u32) 
         params: params.iter().map(|p| p.to_string()).collect(),
         calls_super: false,
         super_keywords: Vec::new(),
+        keyword_calls: Vec::new(),
         field_paths: Vec::new(),
         code_refs: Vec::new(),
         first_param_compared: Vec::new(),
@@ -363,6 +364,7 @@ fn finds_each_kind_of_breakage_with_its_evidence() {
                     from: vec![],
                     to: vec!["force".to_string()],
                     passed_gone: vec![],
+                    called_missing: vec![],
                 },
                 Since::Upgrade,
             ),
@@ -2467,5 +2469,96 @@ fn a_dependency_that_cannot_install_names_what_it_lacks() {
             renamed: None,
             missing: vec![ModuleName::new("left"), ModuleName::new("right")],
         }]
+    );
+}
+
+#[test]
+fn a_mixin_may_depend_on_fields_of_the_models_inheriting_it() {
+    const FILE: &str = "custom_mix/models.py";
+    let mut compute = method(FILE, "_compute_total", &[], 3, 10);
+    compute.field_paths = vec![FieldPaths {
+        decorator: ApiDecorator::Depends,
+        paths: vec!["secondary_uom_id".to_string()],
+        location: at(FILE, 9),
+    }];
+    let class = |base: ModelBase, name: &str| ModelDef {
+        base,
+        ..model(FILE, name, Inherit::Absent, vec![], vec![compute.clone()])
+    };
+    let modules = || {
+        vec![
+            module("base", &[], None, vec![]),
+            module(
+                "custom_mix",
+                &["base"],
+                None,
+                vec![
+                    class(ModelBase::Abstract, "custom.mixin"),
+                    class(ModelBase::Model, "custom.thing"),
+                ],
+            ),
+        ]
+    };
+    let source = addons(OdooVersion::V18, modules());
+    let target = addons(OdooVersion::V19, modules());
+    let scan = scan(&source, &target, &[ModuleName::new("custom_mix")], &[]);
+    let gone: Vec<&ModelName> = scan
+        .issues
+        .iter()
+        .filter_map(|issue| match &issue.problem {
+            Problem::FieldGone { model, .. } => Some(model),
+            _ => None,
+        })
+        .collect();
+    // The mixin is left alone; a model naming a field it lacks is not.
+    assert_eq!(gone, [&ModelName::new("custom.thing")]);
+}
+
+#[test]
+fn core_calling_an_override_with_a_keyword_it_lacks_is_an_error() {
+    use pontix_core::{PtxCode, Severity};
+
+    let core_sale = |addons: &mut Addons| {
+        addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "sale")
+            .expect("core sale")
+            .models[0]
+            .methods
+            .iter_mut()
+            .find(|method| method.name == "action_confirm")
+            .expect("core action_confirm")
+            .params = vec!["force".to_string()];
+    };
+    let source = source();
+    let mut target = target();
+    core_sale(&mut target);
+    let p402 = |target: &Addons| {
+        report(&scan(
+            &source,
+            target,
+            &[ModuleName::new("custom_sale")],
+            &[],
+        ))
+        .findings
+        .into_iter()
+        .find(|finding| finding.code == PtxCode::P402)
+        .expect("the parameters finding")
+    };
+    // Core only adding the parameter: the override still works.
+    assert_eq!(p402(&target).severity, Severity::Warning);
+    // Core calling it with that keyword: the override raises TypeError.
+    target.modules[1].models[0].methods[0]
+        .keyword_calls
+        .push(("action_confirm".to_string(), "force".to_string()));
+    let finding = p402(&target);
+    assert_eq!(finding.severity, Severity::Error);
+    assert!(
+        finding
+            .message
+            .contains("core calls it with force by keyword"),
+        "{}",
+        finding.message
     );
 }

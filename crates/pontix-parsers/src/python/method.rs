@@ -238,6 +238,15 @@ pub(super) fn super_keywords(def: &StmtFunctionDef) -> Vec<String> {
     finder.found
 }
 
+/// The methods `def` calls through an attribute with keywords, each with a
+/// keyword, in order of appearance: `x._confirm(merge=False)` gives
+/// `("_confirm", "merge")`.
+pub(super) fn keyword_calls(def: &StmtFunctionDef) -> Vec<(String, String)> {
+    let mut finder = KeywordCalls { found: Vec::new() };
+    finder.visit_body(&def.body);
+    finder.found
+}
+
 /// A fingerprint of what the method does: its decorators, parameter names
 /// with their default values, and body. Positions, formatting and comments
 /// are not in the syntax tree; the docstring and type annotations are
@@ -342,6 +351,28 @@ impl<'a> Visitor<'a> for SuperFinder {
     }
 }
 
+struct KeywordCalls {
+    found: Vec<(String, String)>,
+}
+
+impl<'a> Visitor<'a> for KeywordCalls {
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::Call(call) = expr
+            && let Expr::Attribute(attribute) = &*call.func
+        {
+            for keyword in &call.arguments.keywords {
+                if let Some(arg) = &keyword.arg {
+                    let found = (attribute.attr.to_string(), arg.to_string());
+                    if !self.found.contains(&found) {
+                        self.found.push(found);
+                    }
+                }
+            }
+        }
+        walk_expr(self, expr);
+    }
+}
+
 struct SuperKeywords<'m> {
     method: &'m str,
     found: Vec<String>,
@@ -386,6 +417,23 @@ mod tests {
             Some(Stmt::FunctionDef(def)) => def,
             other => panic!("expected a function, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn methods_called_with_keywords_are_read() {
+        let def = method(&[
+            "def _split(self):",
+            "    moves._action_confirm(merge=False, create_proc=False)",
+            "    self.write({'a': 1})",
+            "    other._action_confirm(merge=True)",
+        ]);
+        assert_eq!(
+            keyword_calls(&def),
+            [
+                ("_action_confirm".to_string(), "merge".to_string()),
+                ("_action_confirm".to_string(), "create_proc".to_string()),
+            ]
+        );
     }
 
     #[test]
