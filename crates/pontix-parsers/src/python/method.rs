@@ -227,6 +227,17 @@ pub(super) fn calls_super(def: &StmtFunctionDef) -> bool {
     finder.found
 }
 
+/// The names `def` passes by keyword where it calls itself on `super()`,
+/// in order of appearance. Nested functions and classes are skipped.
+pub(super) fn super_keywords(def: &StmtFunctionDef) -> Vec<String> {
+    let mut finder = SuperKeywords {
+        method: def.name.as_str(),
+        found: Vec::new(),
+    };
+    finder.visit_body(&def.body);
+    finder.found
+}
+
 /// A fingerprint of what the method does: its decorators, parameter names
 /// with their default values, and body. Positions, formatting and comments
 /// are not in the syntax tree; the docstring and type annotations are
@@ -331,6 +342,39 @@ impl<'a> Visitor<'a> for SuperFinder {
     }
 }
 
+struct SuperKeywords<'m> {
+    method: &'m str,
+    found: Vec<String>,
+}
+
+impl<'a> Visitor<'a> for SuperKeywords<'_> {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        if !matches!(stmt, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
+            walk_stmt(self, stmt);
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::Call(call) = expr
+            && let Expr::Attribute(attribute) = &*call.func
+            && attribute.attr.as_str() == self.method
+            && matches!(
+                &*attribute.value,
+                Expr::Call(inner) if matches!(&*inner.func, Expr::Name(name) if name.id.as_str() == "super")
+            )
+        {
+            for keyword in &call.arguments.keywords {
+                if let Some(arg) = &keyword.arg
+                    && !self.found.iter().any(|found| found == arg.as_str())
+                {
+                    self.found.push(arg.as_str().to_string());
+                }
+            }
+        }
+        walk_expr(self, expr);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +386,19 @@ mod tests {
             Some(Stmt::FunctionDef(def)) => def,
             other => panic!("expected a function, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn keywords_passed_to_super_of_the_same_method_are_read() {
+        let def = method(&[
+            "def _get_info(self, combination=False, parent_combination=False):",
+            "    res = super()._get_info(combination=combination, parent_combination=parent_combination)",
+            "    other = super()._other(skipped=True)",
+            "    def nested(self):",
+            "        return super()._get_info(nested=1)",
+            "    return super(Product, self)._get_info(combination=combination)",
+        ]);
+        assert_eq!(super_keywords(&def), ["combination", "parent_combination"]);
     }
 
     #[test]

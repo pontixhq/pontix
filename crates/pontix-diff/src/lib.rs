@@ -335,6 +335,7 @@ mod tests {
             name: name.to_string(),
             params: params.iter().map(|p| p.to_string()).collect(),
             calls_super: false,
+            super_keywords: Vec::new(),
             field_paths: Vec::new(),
             code_refs: Vec::new(),
             first_param_compared: Vec::new(),

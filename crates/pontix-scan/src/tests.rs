@@ -49,6 +49,7 @@ fn method(file: &str, name: &str, params: &[&str], fingerprint: u64, line: u32) 
         name: name.to_string(),
         params: params.iter().map(|p| p.to_string()).collect(),
         calls_super: false,
+        super_keywords: Vec::new(),
         field_paths: Vec::new(),
         code_refs: Vec::new(),
         first_param_compared: Vec::new(),
@@ -360,6 +361,7 @@ fn finds_each_kind_of_breakage_with_its_evidence() {
                     method: "action_confirm".to_string(),
                     from: vec![],
                     to: vec!["force".to_string()],
+                    passed_gone: vec![],
                 },
                 Since::Upgrade,
             ),
@@ -2299,4 +2301,96 @@ fn what_web_client_code_asks_the_orm_for_is_checked_like_python() {
             );
         }
     }
+}
+
+#[test]
+fn what_a_gone_dependency_brought_in_is_not_reported_again() {
+    // 19.0 merges `pay_partner` into `pay_mode`: the custom module still
+    // depends on the first, whose own dependency defines `pay.mode`.
+    let modules = || {
+        vec![
+            module("base", &[], None, vec![]),
+            module(
+                "pay_mode",
+                &["base"],
+                None,
+                vec![model(
+                    "pay_mode/models.py",
+                    "pay.mode",
+                    Inherit::Absent,
+                    vec![],
+                    vec![],
+                )],
+            ),
+            module(
+                "custom_pay",
+                &["pay_partner"],
+                None,
+                vec![model(
+                    "custom_pay/models.py",
+                    "pay.mode",
+                    extends("pay.mode"),
+                    vec![],
+                    vec![],
+                )],
+            ),
+        ]
+    };
+    let mut before = modules();
+    before.push(module("pay_partner", &["pay_mode"], None, vec![]));
+    let source = addons(OdooVersion::V18, before);
+    let target = addons(OdooVersion::V19, modules());
+    let scan = scan(&source, &target, &[ModuleName::new("custom_pay")], &[]);
+    let found: Vec<String> = scan
+        .issues
+        .iter()
+        .map(|issue| format!("{:?}", issue.problem))
+        .collect();
+    assert!(
+        found.iter().any(|p| p.contains("pay_partner")),
+        "{found:#?}"
+    );
+    assert!(!found.iter().any(|p| p.contains("pay.mode")), "{found:#?}");
+}
+
+#[test]
+fn a_keyword_passed_to_super_that_core_no_longer_takes_is_an_error() {
+    use pontix_core::{PtxCode, Severity};
+
+    let mut target = target();
+    target.modules[1].models[0].methods[0].params = vec!["force".to_string()];
+    let mut source = source();
+    source.modules[1].models[0].methods[0].params = vec!["forced".to_string()];
+    for addons in [&mut source, &mut target] {
+        for model in &mut addons
+            .modules
+            .iter_mut()
+            .find(|m| m.name.as_str() == "custom_sale")
+            .unwrap()
+            .models
+        {
+            for method in &mut model.methods {
+                if method.name == "action_confirm" {
+                    method.super_keywords = vec!["forced".to_string()];
+                }
+            }
+        }
+    }
+    let report = report(&scan(
+        &source,
+        &target,
+        &[ModuleName::new("custom_sale")],
+        &[],
+    ));
+    let params = report
+        .findings
+        .iter()
+        .find(|finding| finding.code == PtxCode::P402)
+        .expect("the parameters finding");
+    assert_eq!(params.severity, Severity::Error);
+    assert!(
+        params.message.contains("forced by keyword"),
+        "{}",
+        params.message
+    );
 }

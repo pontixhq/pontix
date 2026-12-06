@@ -23,13 +23,13 @@ mod path;
 
 pub use findings::{NOT_COVERED, Report, report};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pontix_core::{
     ChangeSet, CodeUse, Confidence, ConfigKind, DiagnosticKind, FieldName, FieldType, Location,
     ModelName, ModuleName, RefKind, Storage,
 };
-use pontix_index::{Addons, InstallOptions, install_with};
+use pontix_index::{Addons, InstallOptions, Installation, install_with};
 
 /// What the scan found, and the core changes it was checked against.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,6 +217,9 @@ pub enum Problem {
         from: Vec<String>,
         /// Core's parameters in the target version.
         to: Vec<String>,
+        /// What the override passes to `super()` by keyword that core no
+        /// longer takes: the call raises a `TypeError`.
+        passed_gone: Vec<String>,
     },
     /// A core method the module overrides does something else: the logic it
     /// extends changed, or, without `super()`, the core code it replaces
@@ -507,7 +510,14 @@ pub fn scan_with(
         ..InstallOptions::default()
     };
     let full_source = install_with(source, upgrading, &options);
-    let full_target = install_with(target, upgrading, &options);
+    // Modules installed through a dependency the target no longer has stay
+    // installed through the upgrade: what they define is still there.
+    let requested: Vec<ModuleName> = upgrading
+        .iter()
+        .cloned()
+        .chain(behind_gone(&full_source, target))
+        .collect();
+    let full_target = install_with(target, &requested, &options);
     // Core is everything the upgraded modules install, without them.
     let core: Vec<ModuleName> = full_source
         .modules
@@ -592,6 +602,35 @@ pub fn scan_with(
         (&a.module, &a.at.file, a.at.line).cmp(&(&b.module, &b.at.file, b.at.line))
     });
     Scan { issues, changes }
+}
+
+/// The modules of the target that `source` installed only through
+/// dependencies the target lacks, such as `account_payment_mode` behind
+/// `account_payment_partner`, merged into it in 19.0.
+fn behind_gone(source: &Installation<'_>, target: &Addons) -> Vec<ModuleName> {
+    let in_target: BTreeSet<&ModuleName> = target.modules.iter().map(|m| &m.name).collect();
+    let installed: BTreeMap<&ModuleName, _> =
+        source.modules.iter().map(|m| (&m.name, *m)).collect();
+    let mut gone: Vec<&ModuleName> = installed
+        .keys()
+        .copied()
+        .filter(|name| !in_target.contains(name))
+        .collect();
+    let mut seen: BTreeSet<&ModuleName> = gone.iter().copied().collect();
+    let mut behind = Vec::new();
+    while let Some(name) = gone.pop() {
+        for dependency in &installed[name].manifest.depends {
+            if !seen.insert(dependency) {
+                continue;
+            }
+            if in_target.contains(dependency) {
+                behind.push(dependency.clone());
+            } else if installed.contains_key(dependency) {
+                gone.push(dependency);
+            }
+        }
+    }
+    behind
 }
 
 /// The modules `module` installs on its own, and whether all of its

@@ -190,6 +190,9 @@ pub struct MethodDef {
     pub params: Vec<String>,
     /// True when the method body calls `super()`.
     pub calls_super: bool,
+    /// Names it passes by keyword where it calls itself on `super()`:
+    /// `super().write(vals=vals)` in `write` gives `vals`.
+    pub super_keywords: Vec<String>,
     /// Field paths its `@api.depends`, `@api.onchange` and `@api.constrains`
     /// decorators name.
     pub field_paths: Vec<FieldPaths>,

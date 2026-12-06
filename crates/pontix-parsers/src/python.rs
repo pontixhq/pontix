@@ -364,6 +364,7 @@ impl Reader<'_> {
                     name: def.name.as_str().to_string(),
                     params: method::params(def),
                     calls_super: method::calls_super(def),
+                    super_keywords: method::super_keywords(def),
                     signals_unsupported: method::signals_unsupported(def),
                     first_param_compared: method::first_param_compared(def)
                         .into_iter()

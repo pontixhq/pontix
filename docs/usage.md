@@ -191,7 +191,10 @@ pontix plan --from 18.0 --to 19.0 \
   core, and checked in their `--deps-to` version.
 - A module that is in `--deps` but in none of the `--deps-to` folders is
   **gone in the target version** (renamed, merged or not migrated yet):
-  your modules that depend on it get `PTX-M001`.
+  your modules that depend on it get `PTX-M001`. What it installed in
+  turn and is still in the target (such as `account_payment_mode`
+  behind `account_payment_partner`, merged into it in 19.0) still counts,
+  so its models, fields and views are not reported again.
 - Fields, methods and views of a dependency that change between the two
   versions are reported like core changes, with their findings in scope
   `dependency`.
@@ -334,7 +337,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-F205 | warning | A core field the module declares again is gone from core: it is now a field of its own. |
 | PTX-F206 | warning | A field is declared with a parameter its field class no longer knows (`auto_join` in 19.0): Odoo ignores it, with a warning. |
 | PTX-P401 | error | A core method the module overrides with `super()` is gone. |
-| PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change). |
+| PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change; error when the override passes a dropped one to `super()` by keyword). |
 | PTX-P403 | warning | A core method the module overrides does something else: check the override (info when it calls `super()`). |
 | PTX-P404 | warning | A core method the module overrides without `super()` is gone. |
 | PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone. |

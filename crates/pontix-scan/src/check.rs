@@ -922,6 +922,16 @@ impl Checker<'_, '_, '_, '_> {
             rule: None,
         };
         if first_before.params != first_after.params {
+            let takes_any = first_after
+                .params
+                .iter()
+                .any(|param| param.starts_with("**"));
+            let passed_gone = method
+                .super_keywords
+                .iter()
+                .filter(|keyword| !takes_any && !first_after.params.contains(keyword))
+                .cloned()
+                .collect();
             self.push(
                 &method.location,
                 Problem::OverriddenMethodParams {
@@ -929,6 +939,7 @@ impl Checker<'_, '_, '_, '_> {
                     method: method.name.clone(),
                     from: first_before.params.clone(),
                     to: first_after.params.clone(),
+                    passed_gone,
                 },
                 Since::Upgrade,
                 evidence.clone(),

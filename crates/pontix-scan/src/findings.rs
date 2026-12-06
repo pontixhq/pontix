@@ -320,16 +320,30 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             method,
             from,
             to,
+            passed_gone,
         } => Classified {
-            severity: only_renamed(from, to).then_some(Severity::Info),
+            severity: if passed_gone.is_empty() {
+                only_renamed(from, to).then_some(Severity::Info)
+            } else {
+                Some(Severity::Error)
+            },
             ..plain(
                 PtxCode::P402,
                 format!("{model}.{method}"),
-                format!(
-                    "Overridden method {model}.{method} takes ({}) in {target} core, not ({}).",
-                    to.join(", "),
-                    from.join(", ")
-                ),
+                if passed_gone.is_empty() {
+                    format!(
+                        "Overridden method {model}.{method} takes ({}) in {target} core, not ({}).",
+                        to.join(", "),
+                        from.join(", ")
+                    )
+                } else {
+                    format!(
+                        "Overridden method {model}.{method} takes ({}) in {target} core, not ({}): super() is passed {} by keyword and raises TypeError.",
+                        to.join(", "),
+                        from.join(", "),
+                        passed_gone.join(", ")
+                    )
+                },
             )
         },
         Problem::OverriddenMethodBody {
