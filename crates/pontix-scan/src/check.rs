@@ -613,9 +613,11 @@ impl Checker<'_, '_, '_, '_> {
             .any(|module| module.as_str() == owner)
         {
             if let Some(record) = source.xmlids.get(&id) {
+                // The module's own files are the same in both versions: the
+                // record is still there, only demo data makes it.
                 let evidence = Evidence {
-                    before: Some(record.location.clone()),
-                    after: None,
+                    before: None,
+                    after: Some(record.location.clone()),
                     rule: None,
                 };
                 self.demo_record(reference, record, id, evidence);

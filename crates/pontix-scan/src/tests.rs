@@ -1272,6 +1272,14 @@ fn tests_that_need_gone_or_demo_records_are_warnings() {
             (15, &demo("sale.order_demo")),
         ]
     );
+    // The module's own demo record is still there in the target: its
+    // evidence says where, not that it is gone.
+    let own = scan
+        .issues
+        .iter()
+        .find(|issue| issue.problem == demo("custom_sale.custom_demo"))
+        .expect("the module's own demo record");
+    assert!(own.evidence.before.is_none() && own.evidence.after.is_some());
     let findings: Vec<(PtxCode, Severity, String, usize)> = report(&scan)
         .findings
         .into_iter()
