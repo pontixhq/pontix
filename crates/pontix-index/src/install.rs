@@ -208,6 +208,21 @@ impl<'a> Installer<'a, '_> {
                 });
                 // A module being upgraded is checked as far as it goes.
                 if !upgrading {
+                    // Odoo stops here. The later dependencies no addons path
+                    // holds are named too, so that a report says everything
+                    // missing; nothing more is installed.
+                    let later = effective
+                        .depends
+                        .iter()
+                        .skip_while(|later| *later != dependency)
+                        .skip(1)
+                        .filter(|later| !self.by_name.contains_key(*later));
+                    for later in later {
+                        self.diagnostics.push(Diagnostic {
+                            snippet: later.to_string(),
+                            ..whole_file(DiagnosticKind::MissingDependency, &module.manifest_path)
+                        });
+                    }
                     return Err(Refusal::NotInstallable);
                 }
             }
@@ -458,7 +473,7 @@ mod tests {
         let mut modules = core(OdooVersion::V19).modules;
         modules.push(module(
             "needs_missing",
-            &["sale", "nowhere"],
+            &["sale", "nowhere", "stock", "elsewhere"],
             AutoInstall::No,
         ));
         modules.push(module("old", &["base"], AutoInstall::No));
@@ -472,12 +487,15 @@ mod tests {
             reported(&installation),
             [
                 (DiagnosticKind::MissingDependency, "nowhere"),
+                // Named too, though Odoo stops at the first; `stock` is
+                // not installed for it.
+                (DiagnosticKind::MissingDependency, "elsewhere"),
                 (DiagnosticKind::OtherSeriesVersion, "18.0.1.0.0"),
                 (DiagnosticKind::DependencyNotInstallable, "old"),
             ]
         );
         assert!(
-            installation.diagnostics[2]
+            installation.diagnostics[3]
                 .location
                 .file
                 .ends_with("needs_old/__manifest__.py")

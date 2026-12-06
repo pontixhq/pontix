@@ -144,6 +144,10 @@ pub enum Problem {
         dependency: ModuleName,
         /// The module it was probably renamed or merged into.
         renamed: Option<Renamed<ModuleName>>,
+        /// Why it cannot: the modules it needs, directly or through other
+        /// dependencies, that no folder of the target holds. Empty when the
+        /// dependency itself is missing.
+        missing: Vec<ModuleName>,
     },
     /// A model the module uses does not exist.
     ModelGone {

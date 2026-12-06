@@ -121,6 +121,7 @@ fn classify(issue: &Issue, target: &str) -> Classified {
         Problem::DependencyGone {
             dependency,
             renamed,
+            missing,
         } => Classified {
             suggestion: renamed.as_ref().map(|renamed| Suggestion {
                 rename_to: renamed.to.to_string(),
@@ -129,7 +130,18 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             ..plain(
                 PtxCode::M001,
                 dependency.to_string(),
-                format!("Dependency {dependency} cannot be installed in {target}."),
+                if missing.is_empty() {
+                    format!("Dependency {dependency} cannot be installed in {target}.")
+                } else {
+                    format!(
+                        "Dependency {dependency} cannot be installed in {target}: it needs {}, which no {target} folder holds.",
+                        missing
+                            .iter()
+                            .map(ModuleName::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                },
             )
         },
         Problem::ManifestVersion { written } => plain(

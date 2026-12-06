@@ -314,6 +314,7 @@ fn finds_each_kind_of_breakage_with_its_evidence() {
                 Problem::DependencyGone {
                     dependency: ModuleName::new("sale_legacy"),
                     renamed: None,
+                    missing: vec![],
                 },
                 Since::Upgrade,
             ),
@@ -2426,5 +2427,37 @@ fn a_keyword_passed_to_super_that_core_no_longer_takes_is_an_error() {
         params.message.contains("forced by keyword"),
         "{}",
         params.message
+    );
+}
+
+#[test]
+fn a_dependency_that_cannot_install_names_what_it_lacks() {
+    // `mid` is there, but needs `deep`, which needs `right`, and `left`:
+    // neither `right` nor `left` is in any folder. Odoo stops at `deep`;
+    // both are still named.
+    let modules = || {
+        vec![
+            module("base", &[], None, vec![]),
+            module("deep", &["base", "right"], None, vec![]),
+            module("mid", &["base", "deep", "left"], None, vec![]),
+            module("custom_mid", &["mid"], None, vec![]),
+        ]
+    };
+    let source = addons(OdooVersion::V18, modules());
+    let target = addons(OdooVersion::V19, modules());
+    let scan = scan(&source, &target, &[ModuleName::new("custom_mid")], &[]);
+    let gone: Vec<&Problem> = scan
+        .issues
+        .iter()
+        .map(|issue| &issue.problem)
+        .filter(|problem| matches!(problem, Problem::DependencyGone { .. }))
+        .collect();
+    assert_eq!(
+        gone,
+        [&Problem::DependencyGone {
+            dependency: ModuleName::new("mid"),
+            renamed: None,
+            missing: vec![ModuleName::new("left"), ModuleName::new("right")],
+        }]
     );
 }

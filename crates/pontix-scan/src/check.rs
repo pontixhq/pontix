@@ -249,12 +249,18 @@ fn dependencies(versions: &Versions<'_, '_, '_>, issues: &mut Vec<Issue>) {
                 }),
                 _ => None,
             });
+        let missing = if diagnostic.kind == DiagnosticKind::DependencyNotInstallable {
+            missing_behind(&versions.target.full.diagnostics, &dependency)
+        } else {
+            Vec::new()
+        };
         issues.push(Issue {
             module: module.name.clone(),
             at: diagnostic.location.clone(),
             problem: Problem::DependencyGone {
                 dependency,
                 renamed,
+                missing,
             },
             since,
             evidence: Evidence {
@@ -264,6 +270,42 @@ fn dependencies(versions: &Versions<'_, '_, '_>, issues: &mut Vec<Issue>) {
             },
         });
     }
+}
+
+/// The modules no folder holds that keep `dependency` from installing,
+/// followed through the dependencies that cannot install either: `mis_builder`
+/// needs `date_range`, from another repository not given.
+fn missing_behind(
+    diagnostics: &[pontix_core::Diagnostic],
+    dependency: &ModuleName,
+) -> Vec<ModuleName> {
+    let mut pending = vec![dependency.clone()];
+    let mut seen = BTreeSet::from([dependency.clone()]);
+    let mut missing = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        // A diagnostic about a module sits on its manifest.
+        let of_name = diagnostics.iter().filter(|diagnostic| {
+            diagnostic
+                .location
+                .file
+                .parent()
+                .and_then(|dir| dir.file_name())
+                .is_some_and(|dir| dir == name.as_str())
+        });
+        for diagnostic in of_name {
+            let next = ModuleName::new(diagnostic.snippet.as_str());
+            match diagnostic.kind {
+                DiagnosticKind::MissingDependency => {
+                    missing.insert(next);
+                }
+                DiagnosticKind::DependencyNotInstallable if seen.insert(next.clone()) => {
+                    pending.push(next);
+                }
+                _ => {}
+            }
+        }
+    }
+    missing.into_iter().collect()
 }
 
 /// One module being upgraded.

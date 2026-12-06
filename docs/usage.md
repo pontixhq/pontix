@@ -195,6 +195,10 @@ pontix plan --from 18.0 --to 19.0 \
   turn and is still in the target (such as `account_payment_mode`
   behind `account_payment_partner`, merged into it in 19.0) still counts,
   so its models, fields and views are not reported again.
+- A dependency you gave that still cannot be installed lacks one of its
+  own: `PTX-M001` names what no folder holds (`mis_builder ... needs
+  date_range, report_xlsx`). Give the repositories of those too, in both
+  versions, and run again until no finding says "found in neither".
 - Fields, methods and views of a dependency that change between the two
   versions are reported like core changes, with their findings in scope
   `dependency`.
