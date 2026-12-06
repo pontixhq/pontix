@@ -431,6 +431,19 @@ impl Checker<'_, '_, '_, '_> {
                 .chain(std::iter::once(&field.name))
                 .map(FieldName::as_str)
                 .collect();
+            // Odoo installed the source version, so a locator naming a field
+            // the view's model lacks there matched one in an embedded view
+            // of another model, such as `qty` in a list of `item_ids`.
+            if field.locator
+                && walk(
+                    &self.versions.source.models,
+                    self.scope.0,
+                    &model,
+                    &path.join("."),
+                ) != Walk::Reaches
+            {
+                continue;
+            }
             let how = match &field.attribute {
                 Some(attribute) => PathUse::ViewExpression(id.to_string(), attribute.clone()),
                 None => PathUse::View(id.to_string()),

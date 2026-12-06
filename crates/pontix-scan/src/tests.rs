@@ -600,7 +600,7 @@ fn checks_views_records_and_external_ids_in_data_files() {
     target.modules[0].models.extend(records());
     source.modules[1].data = vec![data(CORE, vec![core_view(), old_action], vec![])];
     target.modules[1].data = vec![data(CORE, vec![core_view()], vec![])];
-    let mine = data(
+    let mut mine = data(
         MINE,
         vec![
             view(
@@ -626,6 +626,18 @@ fn checks_views_records_and_external_ids_in_data_files() {
             reference(MINE, "view_order_form_custom", RefKind::Ref, 14),
         ],
     );
+    // Locators: `qty` was never on sale.order, so Odoo matched it in an
+    // embedded view of another model; `note` was, and is gone.
+    let locators = &mut mine.1.records[0].view.as_mut().expect("a view").fields;
+    for (field, line) in [("qty", 8), ("note", 9)] {
+        locators.push(pontix_core::ArchField {
+            name: FieldName::new(field),
+            within: Vec::new(),
+            locator: true,
+            attribute: None,
+            location: at(MINE, line),
+        });
+    }
     for addons in [&mut source, &mut target] {
         let custom = addons
             .modules
@@ -677,6 +689,17 @@ fn checks_views_records_and_external_ids_in_data_files() {
             (
                 MINE.to_string(),
                 7,
+                Problem::FieldGone {
+                    model: name("sale.order"),
+                    field: FieldName::new("note"),
+                    path: "note".to_string(),
+                    how: PathUse::View("custom_sale.view_order_form_custom".to_string()),
+                    renamed: None,
+                },
+            ),
+            (
+                MINE.to_string(),
+                9,
                 Problem::FieldGone {
                     model: name("sale.order"),
                     field: FieldName::new("note"),
@@ -1748,7 +1771,16 @@ fn web_client_code_is_checked_against_each_version() {
             &manifest(version, "'base'"),
         );
     }
-    // 18.0: a hooks module, a list controller with a parent, two templates.
+    // 18.0: a hooks module, a list controller with a parent, two templates,
+    // and `web_editor`, which 19.0 no longer has at all.
+    write(
+        "core18/web_editor/__manifest__.py",
+        &manifest("18.0", "'web'"),
+    );
+    write(
+        "core18/web_editor/static/src/js/editor.js",
+        "export const options = {};",
+    );
     write(
         "core18/web/static/src/core/hooks.js",
         "export function useThing() {}\nexport function useGone() {}",
@@ -1789,7 +1821,7 @@ fn web_client_code_is_checked_against_each_version() {
     );
     write(
         "custom/custom_web/__manifest__.py",
-        &manifest("18.0", "'web'"),
+        &manifest("18.0", "'web', 'web_editor'"),
     );
     write(
         "custom/custom_web/static/src/list_patch.js",
@@ -1797,7 +1829,8 @@ fn web_client_code_is_checked_against_each_version() {
          import { useThing, useGone } from \"@web/core/hooks\";\n\
          import { old } from \"@web/core/old\";\n\
          import { ListController } from \"@web/views/list\";\n\
-         patch(ListController.prototype, {\n    duplicate() {},\n    keep() {},\n    onSave() {},\n    mine() {},\n});",
+         patch(ListController.prototype, {\n    duplicate() {},\n    keep() {},\n    onSave() {},\n    mine() {},\n});\n\
+         import { options } from \"@web_editor/js/editor\";",
     );
     write(
         "custom/custom_web/static/src/list.xml",
@@ -1840,6 +1873,7 @@ fn web_client_code_is_checked_against_each_version() {
         found,
         [
             (PtxCode::J101, "@web/core/old".to_string(), 3),
+            (PtxCode::J101, "@web_editor/js/editor".to_string(), 11),
             (PtxCode::J102, "@web/core/hooks useGone".to_string(), 2),
             (PtxCode::J201, "web.Gone".to_string(), 5),
             (

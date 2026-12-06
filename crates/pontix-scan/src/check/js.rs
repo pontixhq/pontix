@@ -118,7 +118,9 @@ impl Checker<'_, '_, '_, '_> {
         };
         let after = match target.resolve(specifier) {
             Resolved::File { path, .. } => path,
-            Resolved::Missing { .. } => {
+            // The source found the file, so the specifier is a plain module
+            // path: the target lacks the whole module, such as `web_editor`.
+            Resolved::Missing { .. } | Resolved::Unknown => {
                 self.push(
                     at,
                     Problem::JsModuleGone {
@@ -129,7 +131,6 @@ impl Checker<'_, '_, '_, '_> {
                 );
                 return;
             }
-            Resolved::Unknown => return,
         };
         let name = match imported {
             Imported::Name(name) => name.as_str(),
