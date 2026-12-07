@@ -65,6 +65,9 @@ pub enum Evidence {
     SharedFields(u8),
     /// This many fields moved from the old module to the new one.
     FieldsMoved(u32),
+    /// This many models and fields the old module defines, the new one
+    /// defines too, without being installed by anything.
+    SameDefinitions(u32),
 }
 
 /// Something that looks renamed between the two versions.

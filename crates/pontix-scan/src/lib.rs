@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pontix_core::{
     ChangeSet, CodeUse, Confidence, ConfigKind, DiagnosticKind, FieldName, FieldType, Location,
-    ModelName, ModuleName, RefKind, Storage,
+    ModelName, ModuleName, RefKind, Rename, Storage,
 };
 use pontix_index::{Addons, InstallOptions, Installation, install_with};
 
@@ -586,6 +586,8 @@ pub fn scan_with(
         );
         changes = merged(alone, changes);
     }
+    let found = replacements(&full_source, source, target, &changes.renames);
+    changes.renames.extend(found);
 
     // Each module is checked against what it installs itself, not against
     // everything the modules being upgraded install together.
@@ -630,6 +632,88 @@ pub fn scan_with(
         (&a.module, &a.at.file, a.at.line).cmp(&(&b.module, &b.at.file, b.at.line))
     });
     Scan { issues, changes }
+}
+
+/// Modules gone from the target that one of its folders likely continues
+/// under another name, such as `project_timesheet_time_control` and
+/// `hr_timesheet_time_control` in 19.0: nothing installs the new one, so the
+/// core diff never sees it. The candidate defining most of the same models
+/// and fields wins; a tie names none.
+fn replacements(
+    installed: &Installation<'_>,
+    source: &Addons,
+    target: &Addons,
+    known: &[Rename],
+) -> Vec<Rename> {
+    // `sale.order` for a model the module names, `sale.order.note` for a
+    // field it declares on any model.
+    let defines = |module: &pontix_index::Module| -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        for model in &module.models {
+            let owners = model.name.iter().chain(model.parents());
+            if let Some(name) = &model.name {
+                keys.insert(name.to_string());
+            }
+            for owner in owners {
+                for field in &model.fields {
+                    keys.insert(format!("{owner}.{}", field.name));
+                }
+            }
+        }
+        keys
+    };
+    let in_target: BTreeSet<&ModuleName> =
+        target.modules.iter().map(|module| &module.name).collect();
+    // Read once, and only when a module is gone.
+    let mut candidates: Option<Vec<(&ModuleName, BTreeSet<String>)>> = None;
+    let mut found = Vec::new();
+    for gone in &installed.modules {
+        if in_target.contains(&gone.name)
+            || known
+                .iter()
+                .any(|rename| matches!(rename, Rename::Module { from, .. } if *from == gone.name))
+        {
+            continue;
+        }
+        let keys = defines(gone);
+        if keys.is_empty() {
+            continue;
+        }
+        let candidates = candidates.get_or_insert_with(|| {
+            target
+                .modules
+                .iter()
+                .map(|candidate| (&candidate.name, defines(candidate)))
+                .collect()
+        });
+        let mut scores: Vec<(u32, &ModuleName)> = candidates
+            .iter()
+            .map(|(name, theirs)| {
+                let shared = theirs.intersection(&keys).count();
+                (u32::try_from(shared).unwrap_or(u32::MAX), *name)
+            })
+            .filter(|(shared, _)| *shared > 0)
+            .collect();
+        scores.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        let Some(&(best, to)) = scores.first() else {
+            continue;
+        };
+        if scores.get(1).is_some_and(|(next, _)| *next == best) {
+            continue;
+        }
+        found.push(Rename::Module {
+            from: gone.name.clone(),
+            to: to.clone(),
+            merged: source.modules.iter().any(|module| &module.name == to),
+            confidence: if best >= 2 {
+                Confidence::High
+            } else {
+                Confidence::Medium
+            },
+            evidence: vec![pontix_core::Evidence::SameDefinitions(best)],
+        });
+    }
+    found
 }
 
 /// The modules of the target that `source` installed only through

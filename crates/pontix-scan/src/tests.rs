@@ -2656,6 +2656,83 @@ fn a_dependency_that_cannot_install_names_what_it_lacks() {
 }
 
 #[test]
+fn a_gone_dependency_names_the_module_that_continues_it() {
+    // `old_timer` is gone in 19; `new_timer`, which nothing installs, defines
+    // the same model and field. `other` shares one field only.
+    let timer = |file: &str| {
+        vec![
+            model(file, "timer.switch", Inherit::Absent, vec![], vec![]),
+            model(
+                file,
+                "res.partner",
+                extends("res.partner"),
+                vec![field(
+                    file,
+                    "timer_id",
+                    FieldType::Many2one,
+                    Some("timer.switch"),
+                    5,
+                )],
+                vec![],
+            ),
+        ]
+    };
+    let base = || module("base", &[], None, source().modules[0].models.clone());
+    let source = addons(
+        OdooVersion::V18,
+        vec![
+            base(),
+            module("old_timer", &["base"], None, timer("old_timer/models.py")),
+            module("custom_timer", &["old_timer"], None, vec![]),
+        ],
+    );
+    let target = addons(
+        OdooVersion::V19,
+        vec![
+            base(),
+            module("new_timer", &["base"], None, timer("new_timer/models.py")),
+            module(
+                "other",
+                &["base"],
+                None,
+                vec![model(
+                    "other/models.py",
+                    "res.partner",
+                    extends("res.partner"),
+                    vec![field(
+                        "other/models.py",
+                        "timer_id",
+                        FieldType::Char,
+                        None,
+                        3,
+                    )],
+                    vec![],
+                )],
+            ),
+            module("custom_timer", &["old_timer"], None, vec![]),
+        ],
+    );
+    let scan = scan(&source, &target, &[ModuleName::new("custom_timer")], &[]);
+    let gone: Vec<&Problem> = scan
+        .issues
+        .iter()
+        .map(|issue| &issue.problem)
+        .filter(|problem| matches!(problem, Problem::DependencyGone { .. }))
+        .collect();
+    assert_eq!(
+        gone,
+        [&Problem::DependencyGone {
+            dependency: ModuleName::new("old_timer"),
+            renamed: Some(Renamed {
+                to: ModuleName::new("new_timer"),
+                confidence: Confidence::High,
+            }),
+            missing: Vec::new(),
+        }]
+    );
+}
+
+#[test]
 fn a_mixin_may_depend_on_fields_of_the_models_inheriting_it() {
     const FILE: &str = "custom_mix/models.py";
     let mut compute = method(FILE, "_compute_total", &[], 3, 10);
