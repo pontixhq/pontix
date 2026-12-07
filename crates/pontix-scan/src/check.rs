@@ -16,6 +16,7 @@ use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
 use pontix_index::views::{self, Located, Views};
 use pontix_index::{Framework, Installation, Lookup, Module};
 
+use crate::findings::only_renamed;
 use crate::path::{Scope, Walk, lookup, walk};
 
 mod code;
@@ -1017,6 +1018,10 @@ impl Checker<'_, '_, '_, '_> {
             after: Some(first_after.location.clone()),
             rule: None,
         };
+        let body_changed = fingerprints(before, from) != fingerprints(after, to);
+        // Renamed parameters alone, with the body changed too, are said in
+        // the body's finding, not in a second one.
+        let mut renamed_params = None;
         if first_before.params != first_after.params {
             let takes_any = first_after
                 .params
@@ -1027,7 +1032,7 @@ impl Checker<'_, '_, '_, '_> {
                 .iter()
                 .filter(|keyword| !takes_any && !first_after.params.contains(keyword))
                 .cloned()
-                .collect();
+                .collect::<Vec<_>>();
             let override_takes_any = method.params.iter().any(|param| param.starts_with("**"));
             let target_calls = &self.versions.target.keyword_calls;
             let called_missing = first_after
@@ -1039,28 +1044,66 @@ impl Checker<'_, '_, '_, '_> {
                         && target_calls.contains(&(method.name.as_str(), param.as_str()))
                 })
                 .cloned()
-                .collect();
-            self.push(
-                &method.location,
-                Problem::OverriddenMethodParams {
-                    model: model.clone(),
-                    method: method.name.clone(),
-                    from: first_before.params.clone(),
-                    to: first_after.params.clone(),
-                    passed_gone,
-                    called_missing,
-                },
-                Since::Upgrade,
-                evidence.clone(),
-            );
+                .collect::<Vec<_>>();
+            if body_changed
+                && passed_gone.is_empty()
+                && called_missing.is_empty()
+                && only_renamed(&first_before.params, &first_after.params)
+            {
+                renamed_params = Some((first_before.params.clone(), first_after.params.clone()));
+            } else {
+                self.push(
+                    &method.location,
+                    Problem::OverriddenMethodParams {
+                        model: model.clone(),
+                        method: method.name.clone(),
+                        from: first_before.params.clone(),
+                        to: first_after.params.clone(),
+                        passed_gone,
+                        called_missing,
+                    },
+                    Since::Upgrade,
+                    evidence.clone(),
+                );
+            }
         }
-        if fingerprints(before, from) != fingerprints(after, to) {
+        if body_changed {
+            // Point at the definition that changed, not at the first one of
+            // the chain, which may be the same in both versions.
+            let changed = after
+                .order
+                .iter()
+                .chain(&before.order)
+                .filter(|module| from.has(module) || to.has(module))
+                .find(|module| {
+                    let fingerprint = |view: &MethodView<'_>| {
+                        view.by_module.get(*module).map(|def| def.fingerprint)
+                    };
+                    fingerprint(before) != fingerprint(after)
+                });
+            let evidence = match changed {
+                Some(module) => Evidence {
+                    before: before
+                        .by_module
+                        .get(*module)
+                        .map(|def| def.location.clone())
+                        .or(evidence.before),
+                    after: after
+                        .by_module
+                        .get(*module)
+                        .map(|def| def.location.clone())
+                        .or(evidence.after),
+                    rule: None,
+                },
+                None => evidence,
+            };
             self.push(
                 &method.location,
                 Problem::OverriddenMethodBody {
                     model: model.clone(),
                     method: method.name.clone(),
                     calls_super: method.calls_super,
+                    renamed_params,
                 },
                 Since::Upgrade,
                 evidence,

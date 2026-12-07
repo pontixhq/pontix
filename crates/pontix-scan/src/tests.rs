@@ -376,6 +376,7 @@ fn finds_each_kind_of_breakage_with_its_evidence() {
                     model: name("sale.order"),
                     method: "_prepare_invoice".to_string(),
                     calls_super: true,
+                    renamed_params: None,
                 },
                 Since::Upgrade,
             ),
@@ -2658,6 +2659,96 @@ fn a_dependency_that_cannot_install_names_what_it_lacks() {
             renamed: None,
             missing: vec![ModuleName::new("left"), ModuleName::new("right")],
         }]
+    );
+}
+
+#[test]
+fn a_changed_body_with_renamed_parameters_is_one_finding_pointing_at_the_change() {
+    // `sale` renames the parameter only; `sale_extra` changes the body.
+    let hook = |file: &str, param: &str, fingerprint: u64, line: u32| {
+        method(file, "_hook", &[param], fingerprint, line)
+    };
+    let core = |version: OdooVersion, param: &str, extra: u64, line: u32| {
+        addons(
+            version,
+            vec![
+                module("base", &[], None, source().modules[0].models.clone()),
+                module(
+                    "sale",
+                    &["base"],
+                    None,
+                    vec![model(
+                        "sale/models.py",
+                        "sale.order",
+                        Inherit::Absent,
+                        vec![],
+                        vec![hook("sale/models.py", param, 1, line)],
+                    )],
+                ),
+                module(
+                    "sale_extra",
+                    &["sale"],
+                    None,
+                    vec![model(
+                        "sale_extra/models.py",
+                        "sale.order",
+                        extends("sale.order"),
+                        vec![],
+                        vec![hook("sale_extra/models.py", param, extra, line + 10)],
+                    )],
+                ),
+                module(
+                    "custom_hook",
+                    &["sale_extra"],
+                    None,
+                    vec![model(
+                        "custom_hook/models.py",
+                        "sale.order",
+                        extends("sale.order"),
+                        vec![],
+                        vec![MethodDef {
+                            calls_super: true,
+                            ..hook("custom_hook/models.py", "vals", 9, 4)
+                        }],
+                    )],
+                ),
+            ],
+        )
+    };
+    let scan = scan(
+        &core(OdooVersion::V18, "vals", 5, 10),
+        &core(OdooVersion::V19, "vals_list", 6, 12),
+        &[ModuleName::new("custom_hook")],
+        &[],
+    );
+    let found: Vec<(&Problem, Option<String>, Option<String>)> = scan
+        .issues
+        .iter()
+        .filter(|issue| issue.module.as_str() == "custom_hook")
+        .map(|issue| {
+            let place = |at: &Option<Location>| {
+                at.as_ref()
+                    .map(|at| format!("{}:{}", at.file.display(), at.line))
+            };
+            (
+                &issue.problem,
+                place(&issue.evidence.before),
+                place(&issue.evidence.after),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            &Problem::OverriddenMethodBody {
+                model: name("sale.order"),
+                method: "_hook".to_string(),
+                calls_super: true,
+                renamed_params: Some((vec!["vals".to_string()], vec!["vals_list".to_string()])),
+            },
+            Some("sale_extra/models.py:20".to_string()),
+            Some("sale_extra/models.py:22".to_string()),
+        )]
     );
 }
 

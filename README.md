@@ -109,7 +109,7 @@ Core and dependency data (every database with these modules installed)
   ...
   Every finding: --core-data full, or --format json.
 
-Not checked: js logic, qweb outside reports, untyped python.
+Not checked: what web client code does beyond its imports, patches and ORM calls, qweb outside reports, untyped python.
 No finding is not the same as safe: test the upgrade on a copy of the database.
 ```
 

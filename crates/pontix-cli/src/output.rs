@@ -253,7 +253,12 @@ pub(crate) fn text(
     let not_covered: Vec<String> = report
         .not_covered
         .iter()
-        .map(|item| item.replace('_', " "))
+        .map(|item| match *item {
+            "js_logic" => {
+                "what web client code does beyond its imports, patches and ORM calls".to_string()
+            }
+            other => other.replace('_', " "),
+        })
         .collect();
     let _ = writeln!(out, "\nNot checked: {}.", not_covered.join(", "));
     let _ = writeln!(

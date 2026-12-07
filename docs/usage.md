@@ -352,7 +352,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-F206 | warning | A field is declared with a parameter its field class no longer knows (`auto_join` in 19.0): Odoo ignores it, with a warning. |
 | PTX-P401 | error | A core method the module overrides with `super()` is gone. |
 | PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change; error when the override passes a dropped one to `super()` by keyword, or when core calls it with a new keyword the override does not take). |
-| PTX-P403 | warning | A core method the module overrides does something else: check the override (info when it calls `super()`). |
+| PTX-P403 | warning | A core method the module overrides does something else: check the override (info when it calls `super()`). The evidence points at the definition that changed, which may be in another module than the first one of the method. When core also only renamed the parameters, this finding says so, instead of a separate `PTX-P402` info. |
 | PTX-P404 | warning | A core method the module overrides without `super()` is gone. |
 | PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone, or a `BaseModel` attribute it reads (`self._transient_max_hours` on a regular model in 19.0). |
 | PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target: marked with `@api.deprecated`, a "Deprecated" docstring or a `DeprecationWarning`. Covers `BaseModel` attributes read without a call, such as `self._cr`, `self._uid` and `self._context` in 19.0. |

@@ -238,6 +238,8 @@ pub enum Problem {
         method: String,
         /// Whether the override calls `super()`.
         calls_super: bool,
+        /// The parameters before and after, when core only renamed them.
+        renamed_params: Option<(Vec<String>, Vec<String>)>,
     },
     /// A record the module refers to by external id does not exist.
     RecordGone {

@@ -396,25 +396,34 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             model,
             method,
             calls_super,
+            renamed_params,
         } => Classified {
             // Core methods that overrides extend change in most releases:
             // measured on 10 OCA repositories, an override calling super()
             // rarely needed a change, so it is only a hint. An override
             // that replaces core logic may be an outdated copy of it.
             severity: calls_super.then_some(Severity::Info),
-            ..plain(
-                PtxCode::P403,
-                format!("{model}.{method}"),
+            ..plain(PtxCode::P403, format!("{model}.{method}"), {
+                let renamed = renamed_params
+                    .as_ref()
+                    .map(|(from, to)| {
+                        format!(
+                            ", and its parameters are now ({}), not ({})",
+                            to.join(", "),
+                            from.join(", ")
+                        )
+                    })
+                    .unwrap_or_default();
                 if *calls_super {
                     format!(
-                        "Core logic this override of {model}.{method} extends changed in {target}: check its behavior."
+                        "Core logic this override of {model}.{method} extends changed in {target}{renamed}: check its behavior."
                     )
                 } else {
                     format!(
-                        "Core code this override of {model}.{method} replaces changed in {target}: the override may be an outdated copy."
+                        "Core code this override of {model}.{method} replaces changed in {target}{renamed}: the override may be an outdated copy."
                     )
-                },
-            )
+                }
+            })
         },
         Problem::RecordGone { xmlid, how } => Classified {
             severity: (*how == RefKind::Test).then_some(Severity::Warning),
@@ -585,7 +594,7 @@ fn classify(issue: &Issue, target: &str) -> Classified {
 
 /// Only the names differ: same count and the same `*`/`**` parameters. A
 /// positional call keeps working.
-fn only_renamed(from: &[String], to: &[String]) -> bool {
+pub(crate) fn only_renamed(from: &[String], to: &[String]) -> bool {
     let stars = |name: &String| name.chars().take_while(|c| *c == '*').count();
     from.len() == to.len() && from.iter().zip(to).all(|(a, b)| stars(a) == stars(b))
 }
