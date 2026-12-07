@@ -498,6 +498,12 @@ impl Reader<'_> {
                 None
             }
         };
+        if self.read_code
+            && let Some(comodel) = &comodel
+        {
+            let domain = code::field_domain(&self.source, value, comodel);
+            self.out.code_refs.extend(domain);
+        }
         Some(FieldDef {
             name: FieldName::new(name),
             field_type,
@@ -1208,6 +1214,43 @@ mod tests {
             [
                 ("sale.email_template_edi_sale", 5),
                 ("base.main_company", 8)
+            ]
+        );
+    }
+
+    #[test]
+    fn domains_of_field_definitions_are_read_on_the_comodel() {
+        let file = parse(&[
+            "class Profile(models.Model):",
+            "    _name = 'asset.profile'",
+            "    account_id = fields.Many2one(",
+            "        'account.account',",
+            "        domain=[('deprecated', '=', False), '|', ('company_id.name', '!=', 'x')],",
+            "    )",
+            "    uom_id = fields.Many2one(",
+            "        comodel_name='uom.uom',",
+            "        domain=\"[('category_id', '=', uom_category_id)]\",",
+            "    )",
+            "    partner_id = fields.Many2one(domain=[('active', '=', True)])",
+            "    user_id = fields.Many2one('res.users', domain=lambda self: [('share', '=', False)])",
+        ]);
+        let refs: Vec<String> = file
+            .code_refs
+            .iter()
+            .map(|r| match &r.root {
+                pontix_core::CodeRoot::Model(model) => {
+                    format!("{model}:{} {}", r.path.join("."), r.location.line)
+                }
+                other => format!("{other:?}"),
+            })
+            .collect();
+        // Without a comodel or with a callable, the domain is left alone.
+        assert_eq!(
+            refs,
+            [
+                "account.account:deprecated 5",
+                "account.account:company_id.name 5",
+                "uom.uom:category_id 9",
             ]
         );
     }

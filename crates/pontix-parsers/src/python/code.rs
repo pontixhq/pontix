@@ -15,6 +15,7 @@ use ruff_python_ast::{
     BoolOp, Comprehension, Expr, ExprAttribute, ExprCall, ExprContext, ExprLambda, Operator, Stmt,
     StmtClassDef, StmtFunctionDef,
 };
+use ruff_python_parser::parse_expression;
 use ruff_text_size::{Ranged, TextSize};
 
 use super::method::is_staticmethod;
@@ -1307,6 +1308,52 @@ fn command_values(command: &Expr) -> Option<&Expr> {
         }
         _ => None,
     }
+}
+
+/// The field paths of the conditions of `domain=` in a field definition,
+/// on its comodel: a literal list, or a string that holds one. A field of a
+/// string domain is placed at the string.
+pub(super) fn field_domain(
+    source: &SourceFile<'_>,
+    value: &Expr,
+    comodel: &ModelName,
+) -> Vec<CodeRef> {
+    let Expr::Call(call) = value else {
+        return Vec::new();
+    };
+    let Some(domain) = call
+        .arguments
+        .find_keyword("domain")
+        .map(|keyword| &keyword.value)
+    else {
+        return Vec::new();
+    };
+    let parsed;
+    let (domain, at) = match domain {
+        Expr::StringLiteral(text) => {
+            let Ok(found) = parse_expression(text.value.to_str().trim()) else {
+                return Vec::new();
+            };
+            parsed = found;
+            (&*parsed.syntax().body, Some(text.start()))
+        }
+        written => (written, None),
+    };
+    elements(domain)
+        .into_iter()
+        .filter_map(|condition| {
+            let [field, _, _] = elements(condition)[..] else {
+                return None;
+            };
+            Some(CodeRef {
+                root: CodeRoot::Model(comodel.clone()),
+                path: split(literal(field)?).collect(),
+                how: CodeUse::Domain,
+                location: source.location(at.unwrap_or(field.start())),
+                written_from: 0,
+            })
+        })
+        .collect()
 }
 
 /// The elements of a list or tuple literal; nothing for anything else.

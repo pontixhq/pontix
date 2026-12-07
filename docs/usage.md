@@ -396,7 +396,9 @@ The severity is the one a finding gets when the upgrade causes it.
   (`TestStockCommon` in `odoo.addons.stock.tests.common`); the keys of values passed to `create`, `write`, `copy`
   and `Command`s, also when a local name holds them (`vals = {...}`,
   `vals.update(...)`, `vals["key"] = ...`) or a method of the same class
-  returns them (`create(self._prepare_values())`); framework imports and calls (`odoo.fields.first`,
+  returns them (`create(self._prepare_values())`); the fields of a
+  field definition's `domain=` on its comodel, written as a list or as a
+  string that holds one (a callable domain is left alone); framework imports and calls (`odoo.fields.first`,
   `odoo.osv`, `BaseModel` methods, and `BaseModel` attributes read
   without a call, such as `self._cr` or `self._context`), against the
   framework of each version and what it marks deprecated
