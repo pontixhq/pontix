@@ -395,6 +395,11 @@ pub enum Problem {
         /// Its model name in the target version.
         to: ModelName,
     },
+    /// The class sets `_sql_constraints`, which the target no longer reads.
+    SqlConstraintsIgnored {
+        /// The Python class.
+        class: String,
+    },
     /// A framework name or model method the module uses is gone.
     ApiGone {
         /// The name, such as `odoo.tools.ormcache_context` or

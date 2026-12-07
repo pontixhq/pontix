@@ -361,6 +361,7 @@ mod tests {
             base: ModelBase::Model,
             auto: Written::Absent,
             table_query: false,
+            sql_constraints: None,
             fields,
             methods,
             location: at("models.py", 1),

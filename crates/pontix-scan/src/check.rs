@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
     ApiDecorator, ChangeSet, CodeRoot, CodeUse, DiagnosticKind, Element, FieldDef, FieldName,
-    Location, MethodDef, ModelBase, ModelDef, ModelKind, ModelName, ModuleName, Record, RefKind,
-    Rename, View, Written, XmlRef,
+    Location, MethodDef, ModelBase, ModelDef, ModelKind, ModelName, ModuleName, OdooVersion,
+    Record, RefKind, Rename, View, Written, XmlRef,
 };
 use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
@@ -27,6 +27,9 @@ use crate::{Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since};
 /// `_name`, otherwise the name comes from the class name. Odoo 18 used a
 /// one-item `_inherit` list as the name too.
 const MODEL_NAME_RULE: &str = "odoo/orm/models.py, MetaModel (19.0) vs odoo/models.py (18.0)";
+
+/// Where Odoo 19 says it no longer reads `_sql_constraints`.
+const SQL_CONSTRAINTS_RULE: &str = "odoo/orm/model_classes.py, add_to_registry (19.0)";
 
 /// Where Odoo says what operators a field's search method gets.
 const SEARCH_OPERATOR_RULE: &str = "odoo/orm/fields.py, the search parameter of Field, and odoo/orm/domains.py, _optimize_field_search_method (19.0)";
@@ -350,6 +353,23 @@ impl Checker<'_, '_, '_, '_> {
                 Since::Upgrade,
                 Evidence {
                     rule: Some(MODEL_NAME_RULE),
+                    ..Evidence::default()
+                },
+            );
+        }
+
+        if let Some(at) = &def.sql_constraints
+            && source.full.version < OdooVersion::V19
+            && target.full.version >= OdooVersion::V19
+        {
+            self.push(
+                at,
+                Problem::SqlConstraintsIgnored {
+                    class: def.class_name.clone(),
+                },
+                Since::Upgrade,
+                Evidence {
+                    rule: Some(SQL_CONSTRAINTS_RULE),
                     ..Evidence::default()
                 },
             );

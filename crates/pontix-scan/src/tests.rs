@@ -83,6 +83,7 @@ fn model(
         base: ModelBase::Model,
         auto: Written::Absent,
         table_query: false,
+        sql_constraints: None,
         fields,
         methods,
         location: at(file, 1),
@@ -500,6 +501,48 @@ fn a_class_that_names_another_model_in_the_target_is_reported() {
             to: name("sale.order.custom"),
         }]
     );
+}
+
+#[test]
+fn sql_constraints_the_target_no_longer_reads_are_reported() {
+    let class = ModelDef {
+        sql_constraints: Some(at("custom/models.py", 4)),
+        ..model(
+            "custom/models.py",
+            "custom.thing",
+            Inherit::Absent,
+            vec![],
+            vec![],
+        )
+    };
+    let mut source = source();
+    let mut target = target();
+    for addons in [&mut source, &mut target] {
+        addons
+            .modules
+            .push(module("custom_thing", &["base"], None, vec![class.clone()]));
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_thing")], &[]);
+    let found: Vec<(u32, Problem)> = in_code(scan.issues.clone())
+        .into_iter()
+        .map(|issue| (issue.at.line.get(), issue.problem))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            4,
+            Problem::SqlConstraintsIgnored {
+                class: "Class".to_string(),
+            }
+        )]
+    );
+    let finding = report(&scan)
+        .findings
+        .into_iter()
+        .find(|finding| finding.code == pontix_core::PtxCode::M104)
+        .expect("an M104 finding");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(finding.category, pontix_core::Category::DataRisk);
 }
 
 fn data(

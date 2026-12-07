@@ -344,6 +344,7 @@ impl Reader<'_> {
             base: self.model_base(class),
             auto: Written::Absent,
             table_query: false,
+            sql_constraints: None,
             fields: Vec::new(),
             methods: Vec::new(),
             location: self.source.location(class.name.range.start()),
@@ -353,6 +354,9 @@ impl Reader<'_> {
         // Statements run top to bottom, so a later assignment replaces an
         // earlier one, and one we cannot read leaves the value unknown.
         for stmt in &class.body {
+            if sets_sql_constraints(stmt) {
+                model.sql_constraints = Some(self.source.location(stmt.start()));
+            }
             if let Some(table) = table_attribute(stmt) {
                 match table {
                     Table::Auto(auto) => model.auto = auto,
@@ -716,6 +720,16 @@ impl<'s> Visitor<'s> for EnvRefs {
         }
         walk_expr(self, expr);
     }
+}
+
+/// `_sql_constraints = ...`, annotated or not.
+fn sets_sql_constraints(stmt: &Stmt) -> bool {
+    let target = match stmt {
+        Stmt::Assign(assign) => assign.targets.first(),
+        Stmt::AnnAssign(assign) if assign.value.is_some() => Some(&*assign.target),
+        _ => None,
+    };
+    matches!(target, Some(Expr::Name(name)) if name.id.as_str() == "_sql_constraints")
 }
 
 /// A class body statement that decides whether the model has a table.
@@ -1160,6 +1174,25 @@ mod tests {
                 (ModelBase::Model, Written::Unreadable, false),
             ]
         );
+    }
+
+    #[test]
+    fn where_a_class_sets_sql_constraints_is_kept() {
+        let file = parse(&[
+            "class A(models.Model):",
+            "    _name = 'a'",
+            "    _sql_constraints = [('uniq', 'unique(name)', 'Unique')]",
+            "class B(models.Model):",
+            "    _name = 'b'",
+            "    _uniq = models.Constraint('unique(name)', 'Unique')",
+            "    _sql_constraints: list = []",
+        ]);
+        let lines: Vec<Option<u32>> = file
+            .models
+            .iter()
+            .map(|model| model.sql_constraints.as_ref().map(|at| at.line.get()))
+            .collect();
+        assert_eq!(lines, [Some(3), Some(7)]);
     }
 
     #[test]

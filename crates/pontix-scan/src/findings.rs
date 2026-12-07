@@ -213,6 +213,13 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             class.clone(),
             format!("Class {class} defines model {to} in {target}, not {from}."),
         ),
+        Problem::SqlConstraintsIgnored { class } => plain(
+            PtxCode::M104,
+            class.clone(),
+            format!(
+                "Class {class} sets _sql_constraints, which {target} no longer reads: Odoo logs a warning and sets up none of these constraints. Declare each as models.Constraint."
+            ),
+        ),
         Problem::ManifestUnreadable => plain(
             PtxCode::M005,
             issue.module.to_string(),

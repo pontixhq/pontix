@@ -593,6 +593,7 @@ mod tests {
             base: pontix_core::ModelBase::Model,
             auto: pontix_core::Written::Absent,
             table_query: false,
+            sql_constraints: None,
             fields: Vec::new(),
             methods: Vec::new(),
             location: Location::new("models.py", NonZeroU32::MIN),

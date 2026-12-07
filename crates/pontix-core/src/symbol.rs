@@ -282,6 +282,9 @@ pub struct ModelDef {
     /// Whether the class sets `_table_query`, as an attribute or a property:
     /// the model reads its rows from a query and has no table.
     pub table_query: bool,
+    /// Where the class sets `_sql_constraints`, which Odoo 19 no longer
+    /// reads.
+    pub sql_constraints: Option<Location>,
     /// Fields declared in the class body, in declaration order.
     pub fields: Vec<FieldDef>,
     /// Methods defined in the class body, in declaration order.
@@ -353,6 +356,7 @@ mod tests {
             base: ModelBase::Model,
             auto: Written::Absent,
             table_query: false,
+            sql_constraints: None,
             fields: vec![
                 char_field("customer_ref", 8),
                 char_field("customer_ref", 12),

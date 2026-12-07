@@ -38,6 +38,9 @@ pub enum PtxCode {
     M102,
     /// A model the module defines now also exists in core.
     M103,
+    /// A model class sets `_sql_constraints`, which the target no longer
+    /// reads: Odoo logs a warning and sets up none of those constraints.
+    M104,
     /// A field the module refers to is gone. A low-confidence rename hint
     /// may be attached.
     F201,
@@ -119,6 +122,7 @@ impl PtxCode {
             Self::M101 => "PTX-M101",
             Self::M102 => "PTX-M102",
             Self::M103 => "PTX-M103",
+            Self::M104 => "PTX-M104",
             Self::F201 => "PTX-F201",
             Self::F202 => "PTX-F202",
             Self::F203 => "PTX-F203",
@@ -163,6 +167,7 @@ impl PtxCode {
             | Self::J301
             | Self::T802
             | Self::R602
+            | Self::M104
             | Self::D902
             | Self::D903 => Severity::Warning,
             _ => Severity::Error,
@@ -173,7 +178,7 @@ impl PtxCode {
     pub fn category(self) -> Category {
         match self {
             Self::D901 => Category::DataLoss,
-            Self::D902 | Self::D903 => Category::DataRisk,
+            Self::M104 | Self::D902 | Self::D903 => Category::DataRisk,
             Self::F205
             | Self::F206
             | Self::P402

@@ -335,6 +335,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-M101 | error | A model the module uses is gone. |
 | PTX-M102 | error | A model the module uses is probably merged or renamed (with a suggestion). |
 | PTX-M103 | error | A model the module defines now also exists in core. |
+| PTX-M104 | warning | A model class sets `_sql_constraints`, which 19.0 no longer reads: Odoo logs a warning and sets up none of those constraints. Declare each as `models.Constraint`. |
 | PTX-F201 | error | A field the module refers to is gone (a `low` rename hint may be attached). |
 | PTX-F202 | error | A field the module refers to is probably renamed (a `high` or `medium` suggestion). |
 | PTX-F203 | error | A core field the module declares again has another type. |
