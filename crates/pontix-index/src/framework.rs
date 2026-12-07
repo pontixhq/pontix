@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use pontix_core::{ConfigKind, Location};
-use pontix_parsers::{BindingKind, FrameworkClass, FrameworkFile, parse_framework};
+use pontix_parsers::{Binding, BindingKind, FrameworkClass, FrameworkFile, parse_framework};
 
 use crate::files::Root;
 
@@ -210,12 +210,12 @@ impl Framework {
                     } else if self.modules.contains_key(from) {
                         self.name(from, original, hops + 1)
                     } else {
-                        Lookup::Unknown
+                        outside(from, binding)
                     }
                 }
                 BindingKind::Module { module } => match self.modules.contains_key(module) {
                     true => self.lookup(module),
-                    false => Lookup::Unknown,
+                    false => outside(module, binding),
                 },
             };
         }
@@ -356,6 +356,20 @@ fn line_one() -> std::num::NonZeroU32 {
     std::num::NonZeroU32::MIN
 }
 
+/// A name a framework module imports from outside Odoo, as `date` in
+/// `from datetime import date`: it exists where the import is, whatever it
+/// is. One from an Odoo module the framework did not read may not exist.
+fn outside(module: &str, binding: &Binding) -> Lookup {
+    if module == "odoo" || module.starts_with("odoo.") {
+        return Lookup::Unknown;
+    }
+    Lookup::Found(Api {
+        location: binding.location.clone(),
+        deprecated: None,
+        module: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,7 +394,11 @@ mod tests {
             "odoo/tools/cache.py",
             "import warnings\nclass ormcache: pass\nclass ormcache_context(ormcache):\n    def __init__(self):\n        warnings.warn('x', DeprecationWarning)\n",
         );
-        write(root, "odoo/tools/misc.py", "def float_round(x): pass\n");
+        write(
+            root,
+            "odoo/tools/misc.py",
+            "from datetime import date\nfrom odoo.unread import thing\ndef float_round(x): pass\n",
+        );
         write(
             root,
             "odoo/orm/models.py",
@@ -408,6 +426,17 @@ mod tests {
         assert_eq!(framework.lookup("odoo.Command"), Lookup::Unknown);
         assert_eq!(framework.lookup("odoo.tools.ormcache.x"), Lookup::Unknown);
         assert_eq!(framework.lookup("odoo.addons.base"), Lookup::Unknown);
+        // What a framework module imports from outside Odoo is there, as
+        // `odoo.fields.date` in 18.0; from an Odoo module not read, unknown.
+        assert!(matches!(
+            framework.lookup("odoo.tools.misc.date"),
+            Lookup::Found(api) if !api.module && api.location.line.get() == 1
+        ));
+        assert!(matches!(
+            framework.lookup("odoo.tools.cache.warnings"),
+            Lookup::Found(_)
+        ));
+        assert_eq!(framework.lookup("odoo.tools.misc.thing"), Lookup::Unknown);
         assert!(
             framework
                 .base_model("read_group")

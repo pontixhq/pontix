@@ -400,8 +400,9 @@ The severity is the one a finding gets when the upgrade causes it.
   field definition's `domain=` on its comodel, written as a list or as a
   string that holds one (a callable domain is left alone); framework imports and calls (`odoo.fields.first`,
   `odoo.osv`, `BaseModel` methods, and `BaseModel` attributes read
-  without a call, such as `self._cr` or `self._context`), against the
-  framework of each version and what it marks deprecated
+  without a call, such as `self._cr` or `self._context`, and names a
+  framework module imports from outside Odoo, such as `odoo.fields.date`,
+  Python's `date` in 18.0), against the framework of each version and what it marks deprecated
   (`@api.deprecated`, a "Deprecated" docstring, a `DeprecationWarning`);
   imports of other addons' Python code (`from odoo.addons.sale.models
   import sale_order`), in the code and the tests, against the addon
