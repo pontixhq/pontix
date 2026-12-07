@@ -101,7 +101,13 @@ impl Checker<'_, '_, '_, '_> {
         } else {
             PathUse::Code(found.how)
         };
-        self.code_path(&start, &found.path, how, &found.location);
+        self.code_path(
+            &start,
+            &found.path,
+            found.written_from,
+            how,
+            &found.location,
+        );
     }
 
     /// A `BaseModel` attribute read on records rather than called, such as
@@ -380,14 +386,21 @@ impl Checker<'_, '_, '_, '_> {
 
     /// The first field of `path` that no longer exists, when it was a field
     /// on the model the same path reached in the version upgraded from.
-    fn code_path(&mut self, start: &ModelName, path: &[String], how: PathUse, at: &Location) {
+    fn code_path(
+        &mut self,
+        start: &ModelName,
+        path: &[String],
+        written_from: usize,
+        how: PathUse,
+        at: &Location,
+    ) {
         let (source, target) = (&self.versions.source, &self.versions.target);
         // A model that is gone is reported where the code opens it.
         if !source.defines(start, self.scope.0) || !target.defines(start, self.scope.1) {
             return;
         }
         let mut prefix = String::new();
-        for segment in path {
+        for (index, segment) in path.iter().enumerate() {
             if !prefix.is_empty() {
                 prefix.push('.');
             }
@@ -397,6 +410,11 @@ impl Checker<'_, '_, '_, '_> {
             else {
                 continue;
             };
+            // Gone before the code wrote anything here: reported where the
+            // name it starts from is bound.
+            if index < written_from {
+                return;
+            }
             if walk(&source.models, self.scope.0, start, &prefix) != Walk::Reaches {
                 return;
             }

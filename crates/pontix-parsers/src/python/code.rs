@@ -114,6 +114,7 @@ fn import_ref(source: &SourceFile<'_>, name: String, at: TextSize) -> CodeRef {
         path: Vec::new(),
         how: CodeUse::Import,
         location: source.location(at),
+        written_from: 0,
     }
 }
 
@@ -899,6 +900,17 @@ impl<'a, 's> Code<'a, 's> {
     }
 
     fn emit(&mut self, root: CodeRoot, path: Vec<String>, how: CodeUse, at: TextSize) {
+        self.emit_from(root, path, how, at, 0);
+    }
+
+    fn emit_from(
+        &mut self,
+        root: CodeRoot,
+        path: Vec<String>,
+        how: CodeUse,
+        at: TextSize,
+        written_from: usize,
+    ) {
         let location = self.source.location(at);
         self.out.push((
             at,
@@ -907,8 +919,30 @@ impl<'a, 's> Code<'a, 's> {
                 path,
                 how,
                 location,
+                written_from,
             },
         ));
+    }
+
+    /// How many fields of the path of `expr` come from the name it starts
+    /// with: one in `line.name` after `line = picking.move_ids`.
+    fn inherited(&self, expr: &Expr) -> usize {
+        let mut base = expr;
+        loop {
+            base = match base {
+                Expr::Attribute(attribute) => &attribute.value,
+                Expr::Subscript(subscript) => &subscript.value,
+                Expr::Call(call) => match &*call.func {
+                    Expr::Attribute(attribute) => &attribute.value,
+                    _ => break,
+                },
+                _ => break,
+            };
+        }
+        match self.ty(base) {
+            Some(Ty::Records(_, path)) if matches!(base, Expr::Name(_)) => path.len(),
+            _ => 0,
+        }
     }
 
     /// Visits `expr`; `chained` is true when it is part of a longer chain of
@@ -920,7 +954,9 @@ impl<'a, 's> Code<'a, 's> {
                 if !chained {
                     match &ty {
                         Some(Ty::Records(root, path)) if !path.is_empty() => {
-                            self.emit(root.clone(), path.clone(), CodeUse::Attribute, expr.start());
+                            let from = self.inherited(expr);
+                            let (root, path) = (root.clone(), path.clone());
+                            self.emit_from(root, path, CodeUse::Attribute, expr.start(), from);
                         }
                         Some(Ty::Framework(full)) => {
                             let root = CodeRoot::Framework(full.clone());
@@ -1005,7 +1041,8 @@ impl<'a, 's> Code<'a, 's> {
             if !NOT_FIELDS.contains(&method) {
                 let mut called = path.clone();
                 called.push(method.to_string());
-                self.emit(root.clone(), called, CodeUse::Call, func.attr.start());
+                let from = self.inherited(&func.value);
+                self.emit_from(root.clone(), called, CodeUse::Call, func.attr.start(), from);
             }
             let arguments = &call.arguments;
             if WRITE_VALUES.contains(&method) {
@@ -1127,11 +1164,13 @@ impl<'a, 's> Code<'a, 's> {
                     };
                     let mut field_path = path.to_vec();
                     field_path.push(field.to_string());
-                    self.emit(
+                    // The receiver's fields are reported at the call.
+                    self.emit_from(
                         root.clone(),
                         field_path.clone(),
                         CodeUse::Values,
                         key.start(),
+                        path.len(),
                     );
                     for command in elements(&item.value) {
                         if let Some(values) = command_values(command) {
@@ -1173,7 +1212,7 @@ impl<'a, 's> Code<'a, 's> {
         for (key, at) in keys {
             let mut field_path = path.to_vec();
             field_path.push(key.clone());
-            self.emit(root.clone(), field_path, CodeUse::Values, *at);
+            self.emit_from(root.clone(), field_path, CodeUse::Values, *at, path.len());
         }
     }
 
@@ -1187,7 +1226,13 @@ impl<'a, 's> Code<'a, 's> {
             if let Some(field) = literal(parts[0]) {
                 let mut field_path = path.to_vec();
                 field_path.extend(split(field));
-                self.emit(root.clone(), field_path, CodeUse::Domain, parts[0].start());
+                self.emit_from(
+                    root.clone(),
+                    field_path,
+                    CodeUse::Domain,
+                    parts[0].start(),
+                    path.len(),
+                );
             }
         }
     }
@@ -1204,11 +1249,12 @@ impl<'a, 's> Code<'a, 's> {
             if let Some(field) = literal(string) {
                 let mut field_path = path.to_vec();
                 field_path.extend(split(field));
-                self.emit(
+                self.emit_from(
                     root.clone(),
                     field_path,
                     CodeUse::FieldString,
                     string.start(),
+                    path.len(),
                 );
             }
         }
@@ -1550,6 +1596,50 @@ mod tests {
 
     fn other_refs(lines: &[&str]) -> Vec<String> {
         show(&parse_python(Path::new("tests/test_x.py"), &lines.join("\n")).code_refs)
+    }
+
+    #[test]
+    fn fields_taken_from_a_bound_name_are_not_written_again() {
+        let file = parse_python(
+            Path::new("models/x.py"),
+            &[
+                "from odoo import models",
+                "class StockPicking(models.Model):",
+                "    _inherit = 'stock.picking'",
+                "    def _x(self):",
+                "        lines = self.move_line_ids_without_package",
+                "        lines.product_id = False",
+                "        lines.write({'lot_id': False})",
+                "        for move in self.move_ids.filtered('picked'):",
+                "            move.name",
+            ]
+            .join("\n"),
+        );
+        let written: Vec<(String, usize, u32)> = file.models[0].methods[0]
+            .code_refs
+            .iter()
+            .map(|found| {
+                (
+                    found.path.join("."),
+                    found.written_from,
+                    found.location.line.get(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            written,
+            [
+                ("move_line_ids_without_package".to_string(), 0, 5),
+                ("move_line_ids_without_package.product_id".to_string(), 1, 6),
+                ("move_line_ids_without_package.write".to_string(), 1, 7),
+                ("move_line_ids_without_package.lot_id".to_string(), 1, 7),
+                ("move_ids".to_string(), 0, 8),
+                ("move_ids.filtered".to_string(), 0, 8),
+                // The field name given as a string: only it is written.
+                ("move_ids.picked".to_string(), 1, 8),
+                ("move_ids.name".to_string(), 1, 9),
+            ]
+        );
     }
 
     #[test]

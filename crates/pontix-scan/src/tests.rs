@@ -1026,6 +1026,7 @@ fn code_ref(root: CodeRoot, path: &[&str], how: CodeUse, line: u32) -> CodeRef {
         path: path.iter().map(|segment| segment.to_string()).collect(),
         how,
         location: at("custom_sale/code.py", line),
+        written_from: 0,
     }
 }
 
@@ -1228,6 +1229,11 @@ fn framework_names_and_model_methods_report_what_changed() {
             ),
             // Read, not called: `self._cr.execute(...)`.
             code_ref(CodeRoot::Own, &["_cr", "execute"], CodeUse::Call, 75),
+            // `note` comes from a name bound earlier, reported there.
+            CodeRef {
+                written_from: 1,
+                ..code_ref(CodeRoot::Own, &["note", "name"], CodeUse::Attribute, 76)
+            },
         ];
         custom.code_refs = vec![
             code_ref(

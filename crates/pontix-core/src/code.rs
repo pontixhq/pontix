@@ -136,4 +136,8 @@ pub struct CodeRef {
     pub how: CodeUse,
     /// Where it is written.
     pub location: Location,
+    /// The first field of `path` written here. The ones before come from a
+    /// name bound earlier (`line = picking.move_ids` before `line.name`) and
+    /// are reported where it is bound.
+    pub written_from: usize,
 }

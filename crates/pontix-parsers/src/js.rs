@@ -167,6 +167,7 @@ impl Orm<'_> {
                 path,
                 how,
                 location: (self.at)(span),
+                written_from: 0,
             });
         };
         match method {
