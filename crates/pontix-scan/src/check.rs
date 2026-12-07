@@ -632,9 +632,43 @@ impl Checker<'_, '_, '_, '_> {
         None
     }
 
-    /// A reference to a record by external id.
+    /// A reference to a record by external id, or to a report by its
+    /// `report_name`.
     fn xmlid(&mut self, reference: &XmlRef) {
-        let id = qualified(self.module, &reference.xmlid);
+        if !matches!(
+            reference.kind,
+            RefKind::ReportName | RefKind::TestReportName
+        ) {
+            let id = qualified(self.module, &reference.xmlid);
+            return self.record(reference, id.clone(), id);
+        }
+        // Unknown report names are left alone, as other names Pontix cannot
+        // see.
+        if let Some(id) = self.report(&reference.xmlid) {
+            self.record(reference, id, reference.xmlid.clone());
+        }
+    }
+
+    /// The external id of the report with `report_name` `name`, in the
+    /// source version, else in the target.
+    fn report(&self, name: &str) -> Option<String> {
+        [&self.versions.source, &self.versions.target]
+            .into_iter()
+            .find_map(|side| {
+                side.full.modules.iter().find_map(|module| {
+                    let report = module
+                        .data
+                        .iter()
+                        .flat_map(|(_, data)| &data.reports)
+                        .find(|report| report.template == name)?;
+                    Some(qualified(&module.name, report.id.as_deref()?))
+                })
+            })
+    }
+
+    /// A reference to the record with external id `id`, reported as `shown`:
+    /// what the code writes.
+    fn record(&mut self, reference: &XmlRef, id: String, shown: String) {
         let Some((owner, local)) = id.split_once('.') else {
             return;
         };
@@ -660,7 +694,7 @@ impl Checker<'_, '_, '_, '_> {
                     after: Some(record.location.clone()),
                     rule: None,
                 };
-                self.demo_record(reference, record, id, evidence);
+                self.demo_record(reference, record, shown, evidence);
             }
             return;
         }
@@ -674,7 +708,7 @@ impl Checker<'_, '_, '_, '_> {
                 after: Some(record.location.clone()),
                 rule: None,
             };
-            self.demo_record(reference, record, id, evidence);
+            self.demo_record(reference, record, shown, evidence);
             return;
         }
         let before = source
@@ -685,13 +719,13 @@ impl Checker<'_, '_, '_, '_> {
         let existed = before.is_some();
         // Tests refer to records Pontix cannot see, such as those of CSV
         // files: only one that is gone with the upgrade is worth a word.
-        if !existed && reference.kind == RefKind::Test {
+        if !existed && reference.kind.in_tests() {
             return;
         }
         self.push(
             &reference.location,
             Problem::RecordGone {
-                xmlid: id,
+                xmlid: shown,
                 how: reference.kind,
             },
             since(existed),
@@ -717,7 +751,7 @@ impl Checker<'_, '_, '_, '_> {
         if !record.demo || changes.target.demo_by_default() {
             return;
         }
-        let problem = if reference.kind == RefKind::Test {
+        let problem = if reference.kind.in_tests() {
             Problem::DemoRecord { xmlid }
         } else if self.in_data_file {
             Problem::DemoRecordInData { xmlid }

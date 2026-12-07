@@ -1406,14 +1406,22 @@ fn tests_that_need_gone_or_demo_records_are_warnings() {
         // A record that Python makes and `_update_xmlids` names, which demo
         // data then updates: it is there without demo data.
         data_file.1.xmlids = vec![("sale.warehouse_order".to_string(), at(DATA, 5))];
-        let demo = data(
+        let mut demo = data(
             DEMO,
             vec![
                 record(DEMO, "order_demo", 2),
                 record(DEMO, "warehouse_order", 4),
+                record(DEMO, "action_report_demo", 6),
             ],
             vec![],
         );
+        // Tests find a report by its `report_name`, not its external id.
+        demo.1.reports.push(pontix_core::Report {
+            id: Some("action_report_demo".to_string()),
+            model: name("sale.order"),
+            template: "sale.report_demo".to_string(),
+            location: at(DEMO, 6),
+        });
         module.data = vec![data_file, demo];
     };
     let (mut source, mut target) = (source(), target());
@@ -1437,6 +1445,10 @@ fn tests_that_need_gone_or_demo_records_are_warnings() {
         ]
         .into_iter()
         .map(|(xmlid, line)| reference(TEST, xmlid, RefKind::Test, line))
+        .chain(
+            [("sale.report_demo", 16), ("sale.report_never_seen", 17)]
+                .map(|(name, line)| reference(TEST, name, RefKind::TestReportName, line)),
+        )
         .collect();
     }
     let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
@@ -1462,6 +1474,7 @@ fn tests_that_need_gone_or_demo_records_are_warnings() {
             (11, &demo("sale.order_demo")),
             (13, &demo("custom_sale.custom_demo")),
             (15, &demo("sale.order_demo")),
+            (16, &demo("sale.report_demo")),
         ]
     );
     // The module's own demo record is still there in the target: its
@@ -1497,8 +1510,8 @@ fn tests_that_need_gone_or_demo_records_are_warnings() {
             (
                 PtxCode::T802,
                 Severity::Warning,
-                "Tests use 2 records (custom_sale.custom_demo, sale.order_demo) that only demo data creates: 19.0 makes databases without demo data unless run with --with-demo.".to_string(),
-                3
+                "Tests use 3 records (custom_sale.custom_demo, sale.order_demo, sale.report_demo) that only demo data creates: 19.0 makes databases without demo data unless run with --with-demo.".to_string(),
+                4
             ),
         ]
     );

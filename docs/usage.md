@@ -364,10 +364,10 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-J201 | error | An OWL template the module inherits (`t-inherit`) is gone. |
 | PTX-J202 | error | An XPath or locator of an inheriting OWL template finds nothing in the template it inherits, as the target builds it. |
 | PTX-J301 | warning | A member a `patch()` overrides is gone from the class it patches: the patch adds it, and the web client never calls it. |
-| PTX-R601 | error | A record the module refers to by external id is gone. |
+| PTX-R601 | error | A record the module refers to by external id, or a report it finds by `report_name` through `_get_report_from_name()`, is gone. |
 | PTX-R602 | warning | A data file loaded without demo data refers to a record only demo data creates: installing on a database without demo data fails. |
 | PTX-X301 | error | An inheriting view's XPath or locator (`<field>`, `<button name>`, ...) finds nothing in the view it inherits, as the target version makes it. |
-| PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. One finding per module. |
+| PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. Records are found through `env.ref()`, and reports through `_get_report_from_name()` with a literal name or a name the file binds to one literal. One finding per module. |
 | PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. Info when a likely successor is found (the suggestion): the upgrade scripts usually move the data there. |
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
 | PTX-D903 | warning | A stored field changes type: its data must be converted. |

@@ -194,14 +194,13 @@ pub fn parse_python_in(file: &Path, source: &str, options: ParseOptions<'_>) -> 
                 }
             }
             reader.set_fields(&parsed.syntax().body);
-            let mut refs = EnvRefs { found: Vec::new() };
+            let mut refs = EnvRefs::default();
             refs.visit_body(&parsed.syntax().body);
             reader.out.xmlid_refs = refs
-                .found
-                .into_iter()
-                .map(|(xmlid, at)| XmlRef {
+                .resolved()
+                .map(|(xmlid, kind, at)| XmlRef {
                     xmlid,
-                    kind: RefKind::Python,
+                    kind,
                     location: reader.source.location(at),
                 })
                 .collect();
@@ -699,24 +698,96 @@ impl<'s> Visitor<'s> for NestedClasses<'_, '_> {
 
 /// Finds `env.ref("module.xmlid")` and `self.env.ref(...)` calls whose
 /// first argument is a string literal.
+#[derive(Default)]
 struct EnvRefs {
-    found: Vec<(String, TextSize)>,
+    found: Vec<(Named, RefKind, TextSize)>,
+    /// The string literals assigned to each name or attribute, as
+    /// `self.report_name = "sale.report_saleorder"`.
+    assigned: HashMap<String, Vec<String>>,
+}
+
+/// A record name as a call writes it.
+enum Named {
+    Literal(String),
+    /// A name or attribute: the record name is the one string literal the
+    /// file assigns to it.
+    Bound(String),
+}
+
+impl EnvRefs {
+    fn resolved(self) -> impl Iterator<Item = (String, RefKind, TextSize)> {
+        let assigned = self.assigned;
+        self.found
+            .into_iter()
+            .filter_map(move |(written, kind, at)| {
+                let name = match written {
+                    Named::Literal(name) => name,
+                    Named::Bound(key) => match assigned.get(&key)?.as_slice() {
+                        [name] => name.clone(),
+                        _ => return None,
+                    },
+                };
+                Some((name, kind, at))
+            })
+    }
+}
+
+/// The key a name or an attribute is assigned under: `report_name`, or
+/// `.report_name` for an attribute of any receiver.
+fn bound_key(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Name(name) => Some(name.id.to_string()),
+        Expr::Attribute(attribute) => Some(format!(".{}", attribute.attr)),
+        _ => None,
+    }
 }
 
 impl<'s> Visitor<'s> for EnvRefs {
+    fn visit_stmt(&mut self, stmt: &'s Stmt) {
+        if let Stmt::Assign(assign) = stmt
+            && let Expr::StringLiteral(literal) = &*assign.value
+        {
+            for key in assign.targets.iter().filter_map(bound_key) {
+                let values = self.assigned.entry(key).or_default();
+                let value = literal.value.to_str().to_string();
+                if !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+        }
+        walk_stmt(self, stmt);
+    }
+
     fn visit_expr(&mut self, expr: &'s Expr) {
         if let Expr::Call(call) = expr
             && let Expr::Attribute(attribute) = &*call.func
-            && attribute.attr.as_str() == "ref"
-            && match &*attribute.value {
+            && let Some(first) = call.arguments.args.first()
+        {
+            let env = match &*attribute.value {
                 Expr::Name(name) => name.id.as_str() == "env",
                 Expr::Attribute(env) => env.attr.as_str() == "env",
                 _ => false,
+            };
+            match (attribute.attr.as_str(), first) {
+                ("ref", Expr::StringLiteral(literal)) if env => self.found.push((
+                    Named::Literal(literal.value.to_str().to_string()),
+                    RefKind::Python,
+                    call.start(),
+                )),
+                // `ir.actions.report` finds a report by its `report_name`.
+                ("_get_report_from_name", Expr::StringLiteral(literal)) => self.found.push((
+                    Named::Literal(literal.value.to_str().to_string()),
+                    RefKind::ReportName,
+                    call.start(),
+                )),
+                ("_get_report_from_name", bound) => {
+                    if let Some(key) = bound_key(bound) {
+                        self.found
+                            .push((Named::Bound(key), RefKind::ReportName, call.start()));
+                    }
+                }
+                _ => {}
             }
-            && let Some(Expr::StringLiteral(literal)) = call.arguments.args.first()
-        {
-            self.found
-                .push((literal.value.to_str().to_string(), call.start()));
         }
         walk_expr(self, expr);
     }
@@ -1137,6 +1208,36 @@ mod tests {
             [
                 ("sale.email_template_edi_sale", 5),
                 ("base.main_company", 8)
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_found_by_name_are_read_from_literals_and_names_bound_once() {
+        let file = parse(&[
+            "class TestReport(TransactionCase):",
+            "    def setUp(self):",
+            "        self.report_name = 'report_csv.partner_csv'",
+            "        self.report = self.env['ir.actions.report']._get_report_from_name(self.report_name)",
+            "    def test_sale(self):",
+            "        Report = self.env['ir.actions.report']",
+            "        Report._get_report_from_name('sale.report_saleorder')",
+            "        name = 'a.one'",
+            "        name = 'a.two'",
+            "        Report._get_report_from_name(name)",
+            "        Report._get_report_from_name(self.unknown)",
+        ]);
+        let refs: Vec<(&str, RefKind, u32)> = file
+            .xmlid_refs
+            .iter()
+            .map(|r| (r.xmlid.as_str(), r.kind, r.location.line.get()))
+            .collect();
+        // A name bound to two values is left alone.
+        assert_eq!(
+            refs,
+            [
+                ("report_csv.partner_csv", RefKind::ReportName, 4),
+                ("sale.report_saleorder", RefKind::ReportName, 7),
             ]
         );
     }

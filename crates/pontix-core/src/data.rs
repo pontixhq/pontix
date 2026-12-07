@@ -25,6 +25,8 @@ pub struct DataFile {
 /// A QWeb report: `docs` in its template are records of `model`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
+    /// The record's external id as written, `None` when it has none.
+    pub id: Option<String>,
     /// `<field name="model">`.
     pub model: ModelName,
     /// `<field name="report_name">`: the template, as `module.xmlid`.
@@ -115,6 +117,18 @@ pub enum RefKind {
     Python,
     /// `env.ref('...')` in the module's tests.
     Test,
+    /// `_get_report_from_name('...')` in Python: the external id holds the
+    /// report's `report_name`.
+    ReportName,
+    /// `_get_report_from_name('...')` in the module's tests.
+    TestReportName,
+}
+
+impl RefKind {
+    /// Whether the module's tests refer to the record.
+    pub fn in_tests(self) -> bool {
+        matches!(self, Self::Test | Self::TestReportName)
+    }
 }
 
 /// A reference to a record by external id.

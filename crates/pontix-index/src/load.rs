@@ -116,7 +116,10 @@ pub(crate) fn load_tests(
         .xmlid_refs
         .into_iter()
         .map(|reference| XmlRef {
-            kind: RefKind::Test,
+            kind: match reference.kind {
+                RefKind::ReportName => RefKind::TestReportName,
+                _ => RefKind::Test,
+            },
             ..reference
         })
         .collect();

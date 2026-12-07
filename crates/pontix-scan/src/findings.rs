@@ -426,7 +426,7 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             })
         },
         Problem::RecordGone { xmlid, how } => Classified {
-            severity: (*how == RefKind::Test).then_some(Severity::Warning),
+            severity: how.in_tests().then_some(Severity::Warning),
             ..plain(
                 PtxCode::R601,
                 xmlid.clone(),
@@ -690,5 +690,7 @@ fn ref_kind(how: RefKind) -> &'static str {
         RefKind::InheritId => "inherited view",
         RefKind::Python => "env.ref() in Python",
         RefKind::Test => "env.ref() in tests",
+        RefKind::ReportName => "_get_report_from_name() in Python",
+        RefKind::TestReportName => "_get_report_from_name() in tests",
     }
 }

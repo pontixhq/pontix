@@ -321,6 +321,7 @@ impl Reader<'_> {
         }
         if let (Some(report_model), Some(template)) = report {
             self.out.data.reports.push(Report {
+                id: node.attribute("id").map(str::to_string),
                 model: report_model,
                 template,
                 location: self.location(node),
