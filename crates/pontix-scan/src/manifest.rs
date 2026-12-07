@@ -1,12 +1,13 @@
 //! What the modules being upgraded need from their own manifest and files to
 //! load at all in the target version.
 
+use std::collections::HashMap;
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::Path;
 
 use pontix_core::{DiagnosticKind, Location, ModuleName, OdooVersion};
-use pontix_index::{AddonImport, Addons};
+use pontix_index::{AddonImport, Addons, Bound};
 
 use crate::{Evidence, Issue, Problem, Since};
 
@@ -68,6 +69,7 @@ pub(crate) fn check(source: &Addons, target: &Addons, upgrading: &[ModuleName]) 
             issues.push(issue(&module.name, &at, problem, VERSION_RULE));
         }
     }
+    let mut bound_names: HashMap<(bool, &ModuleName, &Vec<String>), Option<Bound>> = HashMap::new();
     for module in &source.modules {
         if !upgrading.contains(&module.name) {
             continue;
@@ -77,13 +79,38 @@ pub(crate) fn check(source: &Addons, target: &Addons, upgrading: &[ModuleName]) 
                 continue;
             }
             let after = resolves(target, import);
-            if after == Some(true) {
-                continue;
-            }
             let dotted = std::iter::once(format!("odoo.addons.{}", import.addon))
                 .chain(import.path.iter().cloned())
                 .collect::<Vec<_>>()
                 .join(".");
+            if after == Some(true) {
+                // The path is still there: each name it gave must be too.
+                if import.names.is_empty() {
+                    continue;
+                }
+                // Many modules import from the same files: each is read once.
+                let mut bound = |addons: &Addons, target: bool| {
+                    bound_names
+                        .entry((target, &import.addon, &import.path))
+                        .or_insert_with(|| addons.bound(&import.addon, &import.path))
+                        .clone()
+                };
+                let (Some(before), Some(after)) = (bound(source, false), bound(target, true))
+                else {
+                    continue;
+                };
+                for name in &import.names {
+                    if before.has(name) == Some(true) && after.has(name) == Some(false) {
+                        let problem = Problem::ImportedNameGone {
+                            import: dotted.clone(),
+                            name: name.clone(),
+                            in_tests: import.in_tests,
+                        };
+                        issues.push(issue(&module.name, &import.location, problem, IMPORT_RULE));
+                    }
+                }
+                continue;
+            }
             let problem = Problem::ImportGone {
                 import: dotted,
                 addon: import.addon.clone(),

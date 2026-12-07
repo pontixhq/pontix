@@ -269,6 +269,20 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 },
             )
         },
+        Problem::ImportedNameGone {
+            import,
+            name,
+            in_tests,
+        } => Classified {
+            severity: in_tests.then_some(Severity::Warning),
+            ..plain(
+                PtxCode::M007,
+                format!("{import} {name}"),
+                format!(
+                    "{import} no longer has {name} in {target}: importing it fails with an ImportError."
+                ),
+            )
+        },
         Problem::ModelGone {
             model,
             how,

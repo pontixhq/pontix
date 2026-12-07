@@ -367,6 +367,17 @@ pub enum Problem {
         /// Whether a test file has it.
         in_tests: bool,
     },
+    /// A name the module imports from another addon's file is no longer
+    /// there, though the file is.
+    ImportedNameGone {
+        /// The dotted module imported from, such as
+        /// `odoo.addons.sale.models.sale_order`.
+        import: String,
+        /// The name.
+        name: String,
+        /// Whether a test file has it.
+        in_tests: bool,
+    },
     /// Core drops a column or table that held data: a field removed or no
     /// longer stored, or a model removed. Applies to every database where the
     /// core module is installed.

@@ -302,23 +302,24 @@ impl Loader<'_> {
             return;
         };
         let segments: Vec<&str> = module.split('.').collect();
-        let found: Vec<(&str, &[&str])> = match segments.as_slice() {
+        let found: Vec<(&str, &[&str], &[String])> = match segments.as_slice() {
             ["odoo", "addons"] => import
                 .names
                 .iter()
                 .filter(|name| name.as_str() != "*")
-                .map(|name| (name.as_str(), &[][..]))
+                .map(|name| (name.as_str(), &[][..], &[][..]))
                 .collect(),
-            ["odoo", "addons", addon, rest @ ..] => vec![(*addon, rest)],
+            ["odoo", "addons", addon, rest @ ..] => vec![(*addon, rest, &import.names[..])],
             _ => Vec::new(),
         };
-        for (addon, path) in found {
+        for (addon, path, names) in found {
             if addon == self.module {
                 continue;
             }
             self.out.addon_imports.push(AddonImport {
                 addon: ModuleName::new(addon),
                 path: path.iter().map(|part| part.to_string()).collect(),
+                names: names.to_vec(),
                 in_tests: self.within.is_some(),
                 statement: import.statement.clone(),
                 location: import.location.clone(),

@@ -519,12 +519,15 @@ fn imports_of_other_addons_that_find_nothing_in_the_target_are_reported() {
     ] {
         std::fs::create_dir_all(root.join(dir)).expect("a directory");
     }
-    for file in [
-        "18/sale/models/sale_order.py",
-        "18/sale/tests/common.py",
-        "19/sale/tests/common.py",
+    for (file, text) in [
+        ("18/sale/models/sale_order.py", ""),
+        (
+            "18/sale/tests/common.py",
+            "class TestCommon:\n    pass\nHELPER = 1\n",
+        ),
+        ("19/sale/tests/common.py", "class TestCommon:\n    pass\n"),
     ] {
-        std::fs::write(root.join(file), "").expect("a file");
+        std::fs::write(root.join(file), text).expect("a file");
     }
     let place = |addons: &mut Addons, version: &str| {
         for module in &mut addons.modules {
@@ -534,6 +537,7 @@ fn imports_of_other_addons_that_find_nothing_in_the_target_are_reported() {
     let import = |addon: &str, path: &[&str], in_tests: bool, line: u32| AddonImport {
         addon: ModuleName::new(addon),
         path: path.iter().map(|part| part.to_string()).collect(),
+        names: Vec::new(),
         in_tests,
         statement: String::new(),
         location: at("custom_sale/models.py", line),
@@ -551,8 +555,16 @@ fn imports_of_other_addons_that_find_nothing_in_the_target_are_reported() {
         custom.addon_imports = vec![
             // A file gone from an addon still there.
             import("sale", &["models", "sale_order"], false, 1),
-            // Still there.
-            import("sale", &["tests", "common"], true, 2),
+            // Still there, but one of the names it gave is gone.
+            AddonImport {
+                names: vec!["TestCommon".to_string(), "HELPER".to_string()],
+                ..import("sale", &["tests", "common"], true, 2)
+            },
+            // A module of the package, still there.
+            AddonImport {
+                names: vec!["common".to_string()],
+                ..import("sale", &["tests"], true, 6)
+            },
             import("sale", &[], false, 3),
             // The whole addon gone, from tests.
             import("sale_legacy", &["tests"], true, 4),
@@ -564,7 +576,12 @@ fn imports_of_other_addons_that_find_nothing_in_the_target_are_reported() {
     let found: Vec<(u32, Problem)> = scan
         .issues
         .iter()
-        .filter(|issue| matches!(issue.problem, Problem::ImportGone { .. }))
+        .filter(|issue| {
+            matches!(
+                issue.problem,
+                Problem::ImportGone { .. } | Problem::ImportedNameGone { .. }
+            )
+        })
         .map(|issue| (issue.at.line.get(), issue.problem.clone()))
         .collect();
     assert_eq!(
@@ -578,6 +595,14 @@ fn imports_of_other_addons_that_find_nothing_in_the_target_are_reported() {
                     path: "models.sale_order".to_string(),
                     addon_gone: false,
                     in_tests: false,
+                }
+            ),
+            (
+                2,
+                Problem::ImportedNameGone {
+                    import: "odoo.addons.sale.tests.common".to_string(),
+                    name: "HELPER".to_string(),
+                    in_tests: true,
                 }
             ),
             (
@@ -607,10 +632,23 @@ fn imports_of_other_addons_that_find_nothing_in_the_target_are_reported() {
                 pontix_core::Severity::Error
             ),
             (
+                "odoo.addons.sale.tests.common HELPER",
+                pontix_core::Severity::Warning
+            ),
+            (
                 "odoo.addons.sale_legacy.tests",
                 pontix_core::Severity::Warning
             ),
         ]
+    );
+    let gone = report
+        .findings
+        .iter()
+        .find(|finding| finding.subject == "odoo.addons.sale.tests.common HELPER")
+        .expect("the name gone");
+    assert_eq!(
+        gone.message,
+        "odoo.addons.sale.tests.common no longer has HELPER in 19.0: importing it fails with an ImportError."
     );
 }
 

@@ -8,7 +8,7 @@ use pontix_core::{
     CodeRef, DataFile, Diagnostic, DiagnosticKind, Manifest, ModelDef, ModuleName, OdooVersion,
     XmlRef,
 };
-use pontix_parsers::{parse_csv, parse_manifest, parse_xml};
+use pontix_parsers::{parse_csv, parse_manifest, parse_python_with, parse_xml};
 
 use crate::bases;
 use crate::files::{Root, whole_file};
@@ -59,12 +59,78 @@ pub struct AddonImport {
     /// The dotted path inside it, `["models"]` above; empty for the addon
     /// itself. Names after `import` in a `from` import are not part of it.
     pub path: Vec<String>,
+    /// The names after `import` in a `from` import below the addon, `*`
+    /// included; empty otherwise.
+    pub names: Vec<String>,
     /// Whether a test file has it.
     pub in_tests: bool,
     /// The statement, exactly as written.
     pub statement: String,
     /// Where the statement is.
     pub location: pontix_core::Location,
+}
+
+/// What `from odoo.addons.<addon>.<path> import <name>` can find in one
+/// version: the names the file or the package's `__init__.py` binds at
+/// module level, and the modules of a package.
+#[derive(Debug, Clone)]
+pub struct Bound {
+    /// `None` when Pontix cannot tell: the file cannot be read or parsed,
+    /// or it imports `*` or defines `__getattr__`.
+    names: Option<Vec<String>>,
+    /// The package's folder, for a package.
+    package: Option<PathBuf>,
+}
+
+impl Bound {
+    /// Whether `name` is there; `None` when Pontix cannot tell.
+    pub fn has(&self, name: &str) -> Option<bool> {
+        if let Some(dir) = &self.package
+            && (dir.join(name).is_dir() || dir.join(format!("{name}.py")).is_file())
+        {
+            return Some(true);
+        }
+        Some(self.names.as_ref()?.iter().any(|bound| bound == name))
+    }
+}
+
+impl Addons {
+    /// What an import below `addon` can find at `path`; `None` when the
+    /// addon or the path is not there.
+    pub fn bound(&self, addon: &ModuleName, path: &[String]) -> Option<Bound> {
+        let module = self.modules.iter().find(|found| &found.name == addon)?;
+        let mut target = module.path.clone();
+        target.extend(path);
+        let (file, package) = if target.is_dir() {
+            (target.join("__init__.py"), Some(target))
+        } else {
+            let file = target.with_extension("py");
+            if !file.is_file() {
+                return None;
+            }
+            (file, None)
+        };
+        let names = Root::new(&module.path)
+            .ok()
+            .and_then(|root| root.read(&file).ok())
+            .and_then(|text| {
+                let parsed = parse_python_with(&file, &text, false);
+                let unknown = parsed
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.kind == DiagnosticKind::SyntaxError)
+                    || parsed
+                        .imports
+                        .iter()
+                        .any(|import| import.names.iter().any(|imported| imported == "*"))
+                    || parsed
+                        .bound_names
+                        .iter()
+                        .any(|bound| bound == "__getattr__");
+                (!unknown).then_some(parsed.bound_names)
+            });
+        Some(Bound { names, package })
+    }
 }
 
 /// Every module found in a set of addons paths.
