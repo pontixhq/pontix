@@ -475,18 +475,40 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 "Data file refers to record {xmlid}, which only demo data creates: installing on a {target} database without demo data fails."
             ),
         ),
-        Problem::JsModuleGone { specifier } => plain(
-            PtxCode::J101,
-            specifier.clone(),
-            format!(
-                "Web client module {specifier} does not exist in {target}: the module's JavaScript fails to load."
-            ),
-        ),
-        Problem::JsExportGone { specifier, name } => plain(
-            PtxCode::J102,
-            format!("{specifier} {name}"),
-            format!("{specifier} no longer exports {name} in {target}: the import is undefined."),
-        ),
+        Problem::JsModuleGone {
+            specifier,
+            in_tests,
+        } => Classified {
+            severity: in_tests.then_some(Severity::Warning),
+            ..plain(
+                PtxCode::J101,
+                specifier.clone(),
+                if *in_tests {
+                    format!(
+                        "Web client module {specifier} does not exist in {target}: the module's JavaScript tests fail to load."
+                    )
+                } else {
+                    format!(
+                        "Web client module {specifier} does not exist in {target}: the module's JavaScript fails to load."
+                    )
+                },
+            )
+        },
+        Problem::JsExportGone {
+            specifier,
+            name,
+            in_tests,
+        } => Classified {
+            severity: in_tests.then_some(Severity::Warning),
+            ..plain(
+                PtxCode::J102,
+                format!("{specifier} {name}"),
+                format!(
+                    "{specifier} no longer exports {name} in {target}: the import{} is undefined.",
+                    if *in_tests { " in the tests" } else { "" }
+                ),
+            )
+        },
         Problem::TemplateGone { template } => plain(
             PtxCode::J201,
             template.clone(),

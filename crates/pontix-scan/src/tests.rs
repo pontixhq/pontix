@@ -2003,6 +2003,10 @@ fn web_client_code_is_checked_against_each_version() {
     );
     write("core18/web/static/src/core/old.js", "export const old = 1;");
     write(
+        "core18/web/static/tests/tours/util.js",
+        "export const step = 1;",
+    );
+    write(
         "core18/web/static/src/views/base.js",
         "export class BaseController {\n    onSave() {}\n}",
     );
@@ -2048,6 +2052,11 @@ fn web_client_code_is_checked_against_each_version() {
          patch(ListController.prototype, {\n    duplicate() {},\n    keep() {},\n    onSave() {},\n    mine() {},\n});\n\
          import { options } from \"@web_editor/js/editor\";",
     );
+    // Tests import what Odoo names from `static/src`: `@web/../tests/...`.
+    write(
+        "custom/custom_web/static/tests/tour.js",
+        "import { step } from \"@web/../tests/tours/util\";",
+    );
     write(
         "custom/custom_web/static/src/list.xml",
         "<templates>\n\
@@ -2088,6 +2097,7 @@ fn web_client_code_is_checked_against_each_version() {
     assert_eq!(
         found,
         [
+            (PtxCode::J101, "@web/../tests/tours/util".to_string(), 1),
             (PtxCode::J101, "@web/core/old".to_string(), 3),
             (PtxCode::J101, "@web_editor/js/editor".to_string(), 11),
             (PtxCode::J102, "@web/core/hooks useGone".to_string(), 2),
@@ -2108,6 +2118,17 @@ fn web_client_code_is_checked_against_each_version() {
                 8
             ),
         ]
+    );
+    let tests = report
+        .findings
+        .iter()
+        .find(|finding| finding.subject == "@web/../tests/tours/util")
+        .expect("the test import");
+    assert_eq!(tests.severity, Severity::Warning);
+    assert!(
+        tests
+            .message
+            .ends_with("the module's JavaScript tests fail to load.")
     );
 }
 

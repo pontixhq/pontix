@@ -89,7 +89,9 @@ impl<'a> Assets<'a> {
     }
 
     /// Where `@module/path` leads, as Odoo's module loader maps it:
-    /// `module/static/src/path.js`, or `path/index.js`.
+    /// `module/static/src/path.js`, or `path/index.js`. Odoo names the
+    /// files of `static/tests` from `static/src` too: `@module/../tests/x`
+    /// is `module/static/tests/x.js`.
     pub fn resolve(&self, specifier: &str) -> Resolved<'a> {
         let Some((name, path)) = specifier
             .strip_prefix('@')
@@ -100,11 +102,15 @@ impl<'a> Assets<'a> {
         let Some(module) = self.modules.get(name) else {
             return Resolved::Unknown;
         };
+        let (folder, path) = match path.strip_prefix("../tests/") {
+            Some(path) => ("tests", path),
+            None => ("src", path),
+        };
         if !plain(path) {
             return Resolved::Unknown;
         }
         // Joined part by part, so that the path uses this system's separator.
-        let mut base = module.path.join("static").join("src");
+        let mut base = module.path.join("static").join(folder);
         base.extend(path.split('/'));
         let name = base
             .file_name()
@@ -179,7 +185,16 @@ impl<'a> Assets<'a> {
 
     /// Every ES module of a module's `static/src`, in path order.
     pub fn module_js(&self, module: &Module) -> Vec<(PathBuf, Rc<JsFile>)> {
-        static_files(module, "js")
+        self.module_folder_js(module, "src")
+    }
+
+    /// Every ES module of a module's `static/tests`, in path order.
+    pub fn module_test_js(&self, module: &Module) -> Vec<(PathBuf, Rc<JsFile>)> {
+        self.module_folder_js(module, "tests")
+    }
+
+    fn module_folder_js(&self, module: &Module, folder: &str) -> Vec<(PathBuf, Rc<JsFile>)> {
+        static_files(module, folder, "js")
             .into_iter()
             .filter_map(|path| {
                 let file = self.js(&path)?;
@@ -197,7 +212,7 @@ impl<'a> Assets<'a> {
             return Rc::default();
         };
         let root = Root::new(&module.path).ok();
-        let templates: Vec<OwlTemplate> = static_files(module, "xml")
+        let templates: Vec<OwlTemplate> = static_files(module, "src", "xml")
             .into_iter()
             .filter_map(|path| root.as_ref()?.read(&path).ok().map(|text| (path, text)))
             .flat_map(|(path, text)| parse_templates(&path, &text).templates)
@@ -244,7 +259,7 @@ impl<'a> Assets<'a> {
                 let Ok(root) = Root::new(&module.path) else {
                     continue;
                 };
-                for path in static_files(module, "xml") {
+                for path in static_files(module, "src", "xml") {
                     let Ok(text) = root.read(&path) else {
                         continue;
                     };
@@ -297,14 +312,14 @@ fn plain(path: &str) -> bool {
         .all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// The files with this extension under a module's `static/src`, in path
-/// order, that stay inside the module.
-fn static_files(module: &Module, extension: &str) -> Vec<PathBuf> {
+/// The files with this extension under a module's `static/<folder>`, in
+/// path order, that stay inside the module.
+fn static_files(module: &Module, folder: &str, extension: &str) -> Vec<PathBuf> {
     let Ok(root) = Root::new(&module.path) else {
         return Vec::new();
     };
     let mut found = Vec::new();
-    let mut pending = vec![(module.path.join("static").join("src"), 0)];
+    let mut pending = vec![(module.path.join("static").join(folder), 0)];
     while let Some((dir, depth)) = pending.pop() {
         if depth > MAX_DEPTH || found.len() >= MAX_FILES {
             continue;
@@ -372,6 +387,11 @@ mod tests {
         );
         write(
             dir.path(),
+            "web/static/tests/helpers.js",
+            "export function mountView() {}",
+        );
+        write(
+            dir.path(),
             "web/static/src/other.xml",
             "<templates><t t-name=\"mail.Moved\"><div/></t></templates>",
         );
@@ -402,6 +422,25 @@ mod tests {
         );
         assert_eq!(assets.resolve("@odoo/owl"), Resolved::Unknown);
         assert_eq!(assets.resolve("@web/../lib/x"), Resolved::Unknown);
+        // Odoo names the files of `static/tests` from `static/src`.
+        let mut helpers = dir.path().join("web").join("static").join("tests");
+        helpers.push("helpers.js");
+        assert_eq!(
+            assets.resolve("@web/../tests/helpers"),
+            Resolved::File {
+                module: &installation.modules[0].name,
+                path: helpers,
+            }
+        );
+        assert_eq!(assets.resolve("@web/../tests/../src/x"), Resolved::Unknown);
+        assert_eq!(
+            assets
+                .module_test_js(installation.modules[0])
+                .into_iter()
+                .map(|(path, _)| path.ends_with("helpers.js"))
+                .collect::<Vec<_>>(),
+            [true]
+        );
 
         let form = assets
             .js(&dir.path().join("web/static/src/views/form.js"))

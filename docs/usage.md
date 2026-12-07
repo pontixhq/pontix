@@ -359,8 +359,8 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-A103 | warning | A field's `search=` method waits for `'='`, `'!='` or `'<>'`, handles neither `'in'` nor `'not in'`, and never returns `NotImplemented`: Odoo 19 normalizes conditions before calling it, so the search takes another branch or fails. |
 | PTX-A104 | error | A server configuration key the module reads is no longer declared by the target (`config['demo']`, `config['root_path']`): `config[...]` raises `KeyError`; `config.get(...)` (a warning) silently gives its default. |
 | PTX-A105 | warning | A server configuration key the module reads holds another kind of value in the target, such as `db_name`, `addons_path` or `server_wide_modules`: text in 18.0, a list in 19.0. A value only tested (`"x" in config[...]`, `if config[...]:`) is not reported. |
-| PTX-J101 | error | A web client module the module imports (`@web/...`) is gone, or its whole addon is (such as `@web_editor/...` in 19.0): the module's JavaScript fails to load. |
-| PTX-J102 | error | A name the module imports is no longer exported by its web client module: it is `undefined`. |
+| PTX-J101 | error | A web client module the module imports (`@web/...`) is gone, or its whole addon is (such as `@web_editor/...` in 19.0): the module's JavaScript fails to load. A warning when only the module's JavaScript tests (`static/tests`) import it, as `@point_of_sale/../tests/tours/utils/chrome_util`. |
+| PTX-J102 | error | A name the module imports is no longer exported by its web client module: it is `undefined`. A warning when only the module's JavaScript tests import it. |
 | PTX-J201 | error | An OWL template the module inherits (`t-inherit`) is gone. |
 | PTX-J202 | error | An XPath or locator of an inheriting OWL template finds nothing in the template it inherits, as the target builds it. |
 | PTX-J301 | warning | A member a `patch()` overrides is gone from the class it patches: the patch adds it, and the web client never calls it. |
@@ -434,7 +434,7 @@ The severity is the one a finding gets when the upgrade causes it.
   is left alone.
 - **Web client** (`static/src`): the modules each ES module imports
   (`@module/path`, resolved as Odoo's loader does: `path.js` or
-  `path/index.js`) and the names it imports from them, following
+  `path/index.js`, and `@module/../tests/path` in `static/tests`) and the names it imports from them, following
   `export ... from` and `export *`; the members each `patch()` overrides,
   followed through the class and the classes it extends, to OWL's
   `Component`; and the templates each static template inherits
@@ -443,7 +443,8 @@ The severity is the one a finding gets when the upgrade causes it.
   checked as Python code is: the model, the method of `orm.call`, and
   the fields of domains, field lists, `specification`s and values, when
   each is written as a literal (`orm`, `this.orm`, `orm.silent` and
-  `pos.data`). JavaScript is parsed, never run.
+  `pos.data`). The ES modules of `static/tests` are checked for their
+  imports only. JavaScript is parsed, never run.
 - **Tests**: what they use from core, demo data they rely on, records
   they `env.ref`.
 - **Data**: what the upgrade does to stored columns, tables and selection

@@ -264,6 +264,8 @@ pub enum Problem {
     JsModuleGone {
         /// The import, as written: `@web/views/list/list_renderer`.
         specifier: String,
+        /// Whether only the module's JavaScript tests import it.
+        in_tests: bool,
     },
     /// A name the module imports is no longer exported by its web client
     /// module: it is `undefined` where the module uses it.
@@ -272,6 +274,8 @@ pub enum Problem {
         specifier: String,
         /// The name.
         name: String,
+        /// Whether only the module's JavaScript tests import it.
+        in_tests: bool,
     },
     /// An OWL template the module inherits is gone: the web client fails to
     /// build its templates.

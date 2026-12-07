@@ -78,7 +78,7 @@ impl Checker<'_, '_, '_, '_> {
         // The module's own files are the same in both versions.
         for (_, file) in versions.source.assets.module_js(module) {
             for import in &file.imports {
-                self.js_import(&import.source, &import.imported, &import.location);
+                self.js_import(&import.source, &import.imported, &import.location, false);
             }
             for patch in &file.patches {
                 self.patched(&file, patch);
@@ -86,6 +86,13 @@ impl Checker<'_, '_, '_, '_> {
             // What it asks the server for is checked as Python code is.
             for found in &file.orm_refs {
                 self.code_ref(None, found, false);
+            }
+        }
+        // Only what the tests import: they run in the browser, but not for
+        // users.
+        for (_, file) in versions.source.assets.module_test_js(module) {
+            for import in &file.imports {
+                self.js_import(&import.source, &import.imported, &import.location, true);
             }
         }
         let templates = versions
@@ -98,7 +105,7 @@ impl Checker<'_, '_, '_, '_> {
     }
 
     /// An import of another module: gone, or no longer exporting the name.
-    fn js_import(&mut self, specifier: &str, imported: &Imported, at: &Location) {
+    fn js_import(&mut self, specifier: &str, imported: &Imported, at: &Location, in_tests: bool) {
         let versions = self.versions;
         let (source, target) = (&versions.source.assets, &versions.target.assets);
         let Resolved::File {
@@ -125,6 +132,7 @@ impl Checker<'_, '_, '_, '_> {
                     at,
                     Problem::JsModuleGone {
                         specifier: specifier.to_string(),
+                        in_tests,
                     },
                     Since::Upgrade,
                     evidence(None),
@@ -148,6 +156,7 @@ impl Checker<'_, '_, '_, '_> {
                 Problem::JsExportGone {
                     specifier: specifier.to_string(),
                     name: name.to_string(),
+                    in_tests,
                 },
                 Since::Upgrade,
                 evidence(Some(Location::new(&after, line_one()))),
