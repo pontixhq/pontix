@@ -194,9 +194,10 @@ pontix plan --from 18.0 --to 19.0 \
   your modules that depend on it get `PTX-M001`. What it installed in
   turn and is still in the target (such as `account_payment_mode`
   behind `account_payment_partner`, merged into it in 19.0) still counts,
-  so its models, fields and views are not reported again. When a module
-  in a `--deps-to` folder defines the same models and fields, `PTX-M001`
-  suggests it (`project_timesheet_time_control` →
+  so its models, fields and views are not reported again. When one module
+  in a `--deps-to` folder defines at least two of the same models and
+  fields (a field counts with its type and comodel), and no other module
+  defines as many, `PTX-M001` suggests it (`project_timesheet_time_control` →
   `hr_timesheet_time_control` in 19.0); the findings that follow from the
   old dependency stay until you change `depends`.
 - A dependency you gave that still cannot be installed lacks one of its
@@ -333,7 +334,7 @@ The severity is the one a finding gets when the upgrade causes it.
 
 | Code | Severity | What it means |
 | --- | --- | --- |
-| PTX-M001 | error | A module in `depends` is gone or renamed. The suggestion names the module that likely continues it: the one that took its fields over, or one in the target folders that defines the same models and fields. |
+| PTX-M001 | error | A module in `depends` is gone or renamed. The suggestion names the module that likely continues it: the one that took its fields over, or the one module in the target folders that defines at least two of the same models and fields. No suggestion rather than a guess. |
 | PTX-M002 | error | The manifest version is of another series: Odoo skips the module without an error. |
 | PTX-M003 | warning | A `migrations/` folder holds scripts for versions below the target: they never run again. |
 | PTX-M004 | error | A class with an `_inherit` list and no `_name` gets another model name in 19.0. |

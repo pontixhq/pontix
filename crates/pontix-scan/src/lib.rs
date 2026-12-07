@@ -638,15 +638,16 @@ pub fn scan_with(
 /// under another name, such as `project_timesheet_time_control` and
 /// `hr_timesheet_time_control` in 19.0: nothing installs the new one, so the
 /// core diff never sees it. The candidate defining most of the same models
-/// and fields wins; a tie names none.
+/// and fields wins, and only with two of them at least: a wrong name is worse
+/// than none, so one shared field, or a tie, names nothing.
 fn replacements(
     installed: &Installation<'_>,
     source: &Addons,
     target: &Addons,
     known: &[Rename],
 ) -> Vec<Rename> {
-    // `sale.order` for a model the module names, `sale.order.note` for a
-    // field it declares on any model.
+    // `sale.order` for a model the module names, `sale.order.note` with its
+    // type and comodel for a field it declares on any model.
     let defines = |module: &pontix_index::Module| -> BTreeSet<String> {
         let mut keys = BTreeSet::new();
         for model in &module.models {
@@ -656,7 +657,13 @@ fn replacements(
             }
             for owner in owners {
                 for field in &model.fields {
-                    keys.insert(format!("{owner}.{}", field.name));
+                    let comodel = field.comodel.as_ref().map(ModelName::as_str);
+                    keys.insert(format!(
+                        "{owner}.{} {:?} {}",
+                        field.name,
+                        field.field_type,
+                        comodel.unwrap_or_default()
+                    ));
                 }
             }
         }
@@ -698,18 +705,14 @@ fn replacements(
         let Some(&(best, to)) = scores.first() else {
             continue;
         };
-        if scores.get(1).is_some_and(|(next, _)| *next == best) {
+        if best < 2 || scores.get(1).is_some_and(|(next, _)| *next == best) {
             continue;
         }
         found.push(Rename::Module {
             from: gone.name.clone(),
             to: to.clone(),
             merged: source.modules.iter().any(|module| &module.name == to),
-            confidence: if best >= 2 {
-                Confidence::High
-            } else {
-                Confidence::Medium
-            },
+            confidence: Confidence::High,
             evidence: vec![pontix_core::Evidence::SameDefinitions(best)],
         });
     }

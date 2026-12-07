@@ -2658,7 +2658,8 @@ fn a_dependency_that_cannot_install_names_what_it_lacks() {
 #[test]
 fn a_gone_dependency_names_the_module_that_continues_it() {
     // `old_timer` is gone in 19; `new_timer`, which nothing installs, defines
-    // the same model and field. `other` shares one field only.
+    // the same model and field. `other` declares a field of that name with
+    // another type: not the same field.
     let timer = |file: &str| {
         vec![
             model(file, "timer.switch", Inherit::Absent, vec![], vec![]),
@@ -2730,6 +2731,28 @@ fn a_gone_dependency_names_the_module_that_continues_it() {
             missing: Vec::new(),
         }]
     );
+
+    // One shared definition is too little to name a module.
+    let mut lone = target.clone();
+    lone.modules
+        .retain(|module| module.name.as_str() != "new_timer");
+    lone.modules.push(module(
+        "half_timer",
+        &["base"],
+        None,
+        vec![model(
+            "half_timer/models.py",
+            "timer.switch",
+            Inherit::Absent,
+            vec![],
+            vec![],
+        )],
+    ));
+    let lonely = super::scan(&source, &lone, &[ModuleName::new("custom_timer")], &[]);
+    assert!(lonely.issues.iter().any(|issue| matches!(
+        &issue.problem,
+        Problem::DependencyGone { renamed: None, .. }
+    )));
 }
 
 #[test]
