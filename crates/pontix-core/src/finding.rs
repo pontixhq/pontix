@@ -108,6 +108,9 @@ pub enum PtxCode {
     D902,
     /// A stored field changes type: its data must be converted.
     D903,
+    /// The module rounds with a decimal precision the target no longer
+    /// declares: Odoo silently uses 2 digits.
+    D904,
 }
 
 impl PtxCode {
@@ -151,6 +154,7 @@ impl PtxCode {
             Self::D901 => "PTX-D901",
             Self::D902 => "PTX-D902",
             Self::D903 => "PTX-D903",
+            Self::D904 => "PTX-D904",
         }
     }
 
@@ -172,7 +176,8 @@ impl PtxCode {
             | Self::M104
             | Self::D901
             | Self::D902
-            | Self::D903 => Severity::Warning,
+            | Self::D903
+            | Self::D904 => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -181,7 +186,7 @@ impl PtxCode {
     pub fn category(self) -> Category {
         match self {
             Self::D901 => Category::DataLoss,
-            Self::M104 | Self::D902 | Self::D903 => Category::DataRisk,
+            Self::M104 | Self::D902 | Self::D903 | Self::D904 => Category::DataRisk,
             Self::F205
             | Self::F206
             | Self::P402

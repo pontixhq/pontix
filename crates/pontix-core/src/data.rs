@@ -20,6 +20,19 @@ pub struct DataFile {
     /// QWeb reports (`ir.actions.report` records): which template renders
     /// records of which model.
     pub reports: Vec<Report>,
+    /// Decimal precisions (`decimal.precision` records) and their names.
+    pub precisions: Vec<Precision>,
+}
+
+/// A decimal precision a data file declares, such as `Product Price`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Precision {
+    /// The record's external id as written, `None` when it has none.
+    pub id: Option<String>,
+    /// `<field name="name">`: what code finds it by.
+    pub name: String,
+    /// Where the record is.
+    pub location: Location,
 }
 
 /// A QWeb report: `docs` in its template are records of `model`.

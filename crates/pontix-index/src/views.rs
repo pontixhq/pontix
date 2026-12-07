@@ -518,6 +518,7 @@ mod tests {
             models: Vec::new(),
             xmlid_refs: Vec::new(),
             code_refs: Vec::new(),
+            precision_refs: Vec::new(),
             test_refs: Vec::new(),
             data: vec![(file, parsed.data)],
             addon_imports: Vec::new(),

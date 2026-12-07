@@ -9,7 +9,7 @@ use std::path::Path;
 
 use pontix_core::{
     ArchField, DataFile, Diagnostic, DiagnosticKind, Element, FieldName, Location, ModelName,
-    OwlTemplate, Record, RefKind, Report, View, XmlRef,
+    OwlTemplate, Precision, Record, RefKind, Report, View, XmlRef,
 };
 use roxmltree::{Document, Node, ParsingOptions};
 use ruff_python_ast::Expr;
@@ -288,11 +288,19 @@ impl Reader<'_> {
         let mut fields = Vec::new();
         let mut view = (model.as_str() == "ir.ui.view").then(View::default);
         let mut report: (Option<ModelName>, Option<String>) = (None, None);
+        let mut precision = None;
         for field in node.children().filter(|child| child.has_tag_name("field")) {
             let Some(name) = field.attribute("name") else {
                 continue;
             };
             fields.push((FieldName::new(name), self.location(field)));
+            if model.as_str() == "decimal.precision" && name == "name" {
+                precision = field
+                    .text()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string);
+            }
             if model.as_str() == "ir.actions.report" {
                 let text = field.text().map(str::trim).filter(|text| !text.is_empty());
                 match name {
@@ -324,6 +332,13 @@ impl Reader<'_> {
                 id: node.attribute("id").map(str::to_string),
                 model: report_model,
                 template,
+                location: self.location(node),
+            });
+        }
+        if let Some(name) = precision {
+            self.out.data.precisions.push(Precision {
+                id: node.attribute("id").map(str::to_string),
+                name,
                 location: self.location(node),
             });
         }
@@ -843,6 +858,28 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn decimal_precision_records_keep_their_names() {
+        let file = parse(&[
+            "<odoo>",
+            "  <record id=\"decimal_uom\" model=\"decimal.precision\">",
+            "    <field name=\"name\"> Product Unit </field>",
+            "    <field name=\"digits\" eval=\"3\"/>",
+            "  </record>",
+            "  <record id=\"other\" model=\"res.partner\">",
+            "    <field name=\"name\">Not a precision</field>",
+            "  </record>",
+            "</odoo>",
+        ]);
+        let found: Vec<(Option<&str>, &str, u32)> = file
+            .data
+            .precisions
+            .iter()
+            .map(|p| (p.id.as_deref(), p.name.as_str(), p.location.line.get()))
+            .collect();
+        assert_eq!(found, [(Some("decimal_uom"), "Product Unit", 2)]);
     }
 
     #[test]

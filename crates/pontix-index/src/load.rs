@@ -23,6 +23,8 @@ pub(crate) struct Loaded {
     pub(crate) xmlid_refs: Vec<XmlRef>,
     /// Fields and models used outside model classes in those files.
     pub(crate) code_refs: Vec<CodeRef>,
+    /// Decimal precisions found by name in those files.
+    pub(crate) precision_refs: Vec<(String, pontix_core::Location)>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// Imports of other addons, when code is read.
     pub(crate) addon_imports: Vec<AddonImport>,
@@ -204,6 +206,7 @@ impl Loader<'_> {
         self.out.diagnostics.extend(parsed.diagnostics);
         self.out.xmlid_refs.extend(parsed.xmlid_refs);
         self.out.code_refs.extend(parsed.code_refs);
+        self.out.precision_refs.extend(parsed.precision_refs);
 
         let index = self.out.sources.len();
         self.out.sources.push(PythonSource {

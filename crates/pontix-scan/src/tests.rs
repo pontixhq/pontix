@@ -108,6 +108,7 @@ fn module(name: &str, depends: &[&str], version: Option<&str>, models: Vec<Model
         models,
         xmlid_refs: Vec::new(),
         code_refs: Vec::new(),
+        precision_refs: Vec::new(),
         test_refs: Vec::new(),
         data: Vec::new(),
         addon_imports: Vec::new(),
@@ -668,6 +669,7 @@ fn data(
             refs,
             xmlids: Vec::new(),
             reports: Vec::new(),
+            precisions: Vec::new(),
         },
     )
 }
@@ -2953,5 +2955,88 @@ fn core_calling_an_override_with_a_keyword_it_lacks_is_an_error() {
             .contains("core calls it with force by keyword"),
         "{}",
         finding.message
+    );
+}
+
+#[test]
+fn decimal_precisions_gone_from_the_target_are_reported_with_the_same_record() {
+    use pontix_core::{Precision, PtxCode};
+
+    let precision = |id: &str, name: &str, file: &str| Precision {
+        id: Some(id.to_string()),
+        name: name.to_string(),
+        location: at(file, 5),
+    };
+    let declare = |addons: &mut Addons, module: &str, precisions: Vec<Precision>| {
+        let module = addons
+            .modules
+            .iter_mut()
+            .find(|found| found.name.as_str() == module)
+            .expect("the module");
+        let mut file = data(&format!("{}/data.xml", module.name), vec![], vec![]);
+        file.1.precisions = precisions;
+        module.data.push(file);
+    };
+    let (mut source, mut target) = (source(), target());
+    declare(
+        &mut source,
+        "sale",
+        vec![
+            precision("decimal_uom", "Product Unit of Measure", "sale/data.xml"),
+            precision("decimal_price", "Product Price", "sale/data.xml"),
+        ],
+    );
+    // The record moved to `base` and was renamed.
+    declare(
+        &mut target,
+        "base",
+        vec![precision("decimal_uom", "Product Unit", "base/data.xml")],
+    );
+    declare(
+        &mut target,
+        "sale",
+        vec![precision("decimal_price", "Product Price", "sale/data.xml")],
+    );
+    for addons in [&mut source, &mut target] {
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.precision_refs = [
+            ("Product Unit of Measure", 10),
+            ("Product Price", 11),
+            ("Only Mine", 12),
+        ]
+        .into_iter()
+        .map(|(name, line)| (name.to_string(), at("custom_sale/models.py", line)))
+        .collect();
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
+    let found: Vec<(&Problem, u32)> = scan
+        .issues
+        .iter()
+        .filter(|issue| matches!(issue.problem, Problem::PrecisionGone { .. }))
+        .map(|issue| (&issue.problem, issue.at.line.get()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            &Problem::PrecisionGone {
+                name: "Product Unit of Measure".to_string(),
+                renamed: Some(("base.decimal_uom".to_string(), "Product Unit".to_string())),
+            },
+            10
+        )]
+    );
+    let finding = report(&scan)
+        .findings
+        .into_iter()
+        .find(|finding| finding.code == PtxCode::D904)
+        .expect("a D904 finding");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "Decimal precision 'Product Unit of Measure' does not exist in 19.0: Odoo rounds with 2 digits instead, without a warning. Record base.decimal_uom, which has the same id, is named 'Product Unit' there."
     );
 }

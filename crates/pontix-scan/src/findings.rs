@@ -213,6 +213,18 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             class.clone(),
             format!("Class {class} defines model {to} in {target}, not {from}."),
         ),
+        Problem::PrecisionGone { name, renamed } => plain(
+            PtxCode::D904,
+            name.clone(),
+            match renamed {
+                Some((id, now)) => format!(
+                    "Decimal precision '{name}' does not exist in {target}: Odoo rounds with 2 digits instead, without a warning. Record {id}, which has the same id, is named '{now}' there."
+                ),
+                None => format!(
+                    "Decimal precision '{name}' does not exist in {target}: Odoo rounds with 2 digits instead, without a warning."
+                ),
+            },
+        ),
         Problem::SqlConstraintsIgnored { class } => plain(
             PtxCode::M104,
             class.clone(),

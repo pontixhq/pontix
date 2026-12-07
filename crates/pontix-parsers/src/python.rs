@@ -112,6 +112,9 @@ pub struct PythonFile {
     /// `env.ref('module.xmlid')` calls with a string literal, anywhere in
     /// the file, in source order.
     pub xmlid_refs: Vec<XmlRef>,
+    /// Decimal precisions found by name, anywhere in the file: `digits=`
+    /// written as a string and `precision_get(...)` with a string literal.
+    pub precision_refs: Vec<(String, pontix_core::Location)>,
     /// The fields and models used by code outside model classes: functions
     /// and the methods of other classes, such as test cases. Methods of
     /// model classes keep theirs in [`MethodDef::code_refs`].
@@ -196,6 +199,7 @@ pub fn parse_python_in(file: &Path, source: &str, options: ParseOptions<'_>) -> 
             reader.set_fields(&parsed.syntax().body);
             let mut refs = EnvRefs::default();
             refs.visit_body(&parsed.syntax().body);
+            let precisions = std::mem::take(&mut refs.precisions);
             reader.out.xmlid_refs = refs
                 .resolved()
                 .map(|(xmlid, kind, at)| XmlRef {
@@ -203,6 +207,10 @@ pub fn parse_python_in(file: &Path, source: &str, options: ParseOptions<'_>) -> 
                     kind,
                     location: reader.source.location(at),
                 })
+                .collect();
+            reader.out.precision_refs = precisions
+                .into_iter()
+                .map(|(name, at)| (name, reader.source.location(at)))
                 .collect();
         }
         Err(error) => reader.report_line(DiagnosticKind::SyntaxError, error.location.start()),
@@ -710,6 +718,8 @@ struct EnvRefs {
     /// The string literals assigned to each name or attribute, as
     /// `self.report_name = "sale.report_saleorder"`.
     assigned: HashMap<String, Vec<String>>,
+    /// Decimal precision names, as `digits="Product Price"`.
+    precisions: Vec<(String, TextSize)>,
 }
 
 /// A record name as a call writes it.
@@ -765,6 +775,14 @@ impl<'s> Visitor<'s> for EnvRefs {
     }
 
     fn visit_expr(&mut self, expr: &'s Expr) {
+        // `fields.Float(digits="Product Price")`.
+        if let Expr::Call(call) = expr
+            && let Some(keyword) = call.arguments.find_keyword("digits")
+            && let Expr::StringLiteral(literal) = &keyword.value
+        {
+            self.precisions
+                .push((literal.value.to_str().to_string(), literal.start()));
+        }
         if let Expr::Call(call) = expr
             && let Expr::Attribute(attribute) = &*call.func
             && let Some(first) = call.arguments.args.first()
@@ -775,6 +793,9 @@ impl<'s> Visitor<'s> for EnvRefs {
                 _ => false,
             };
             match (attribute.attr.as_str(), first) {
+                ("precision_get", Expr::StringLiteral(literal)) => self
+                    .precisions
+                    .push((literal.value.to_str().to_string(), literal.start())),
                 ("ref", Expr::StringLiteral(literal)) if env => self.found.push((
                     Named::Literal(literal.value.to_str().to_string()),
                     RefKind::Python,
@@ -1216,6 +1237,24 @@ mod tests {
                 ("base.main_company", 8)
             ]
         );
+    }
+
+    #[test]
+    fn decimal_precisions_are_read_from_digits_and_precision_get() {
+        let file = parse(&[
+            "class Line(models.Model):",
+            "    _name = 'sale.line'",
+            "    qty = fields.Float(digits='Product Unit of Measure')",
+            "    price = fields.Float(digits=(16, 2))",
+            "    def _round(self):",
+            "        return self.env['decimal.precision'].precision_get('Discount')",
+        ]);
+        let found: Vec<(&str, u32)> = file
+            .precision_refs
+            .iter()
+            .map(|(name, at)| (name.as_str(), at.line.get()))
+            .collect();
+        assert_eq!(found, [("Product Unit of Measure", 3), ("Discount", 6)]);
     }
 
     #[test]

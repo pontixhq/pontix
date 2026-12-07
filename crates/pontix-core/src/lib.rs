@@ -22,7 +22,7 @@ pub mod version;
 pub use arch::Element;
 pub use change::{Change, ChangeSet, Confidence, Evidence, Rename};
 pub use code::{CodeRef, CodeRoot, CodeUse, ConfigKind, Records, Returned};
-pub use data::{ArchField, DataFile, Record, RefKind, Report, View, XmlRef};
+pub use data::{ArchField, DataFile, Precision, Record, RefKind, Report, View, XmlRef};
 pub use diagnostic::{Diagnostic, DiagnosticKind};
 pub use field_type::FieldType;
 pub use finding::{Basis, Category, CoreBasis, Finding, PtxCode, Severity, Suggestion};

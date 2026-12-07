@@ -411,6 +411,14 @@ pub enum Problem {
         /// Its model name in the target version.
         to: ModelName,
     },
+    /// The module finds a decimal precision by a name the target no longer
+    /// declares.
+    PrecisionGone {
+        /// The name, such as `Product Unit of Measure`.
+        name: String,
+        /// The record with the same id in the target, and its name there.
+        renamed: Option<(String, String)>,
+    },
     /// The class sets `_sql_constraints`, which the target no longer reads.
     SqlConstraintsIgnored {
         /// The Python class.

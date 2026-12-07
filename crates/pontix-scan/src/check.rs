@@ -9,7 +9,7 @@ use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
     ApiDecorator, ChangeSet, CodeRoot, CodeUse, DiagnosticKind, Element, FieldDef, FieldName,
     Location, MethodDef, ModelBase, ModelDef, ModelKind, ModelName, ModuleName, OdooVersion,
-    Record, RefKind, Rename, View, Written, XmlRef,
+    Precision, Record, RefKind, Rename, View, Written, XmlRef,
 };
 use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
@@ -62,6 +62,8 @@ pub(crate) struct Side<'i, 'a> {
     assets: Assets<'a>,
     /// What core methods call by name with keywords.
     keyword_calls: BTreeSet<(&'a str, &'a str)>,
+    /// Every decimal precision, with the module whose data declares it.
+    precisions: Vec<(&'a ModuleName, &'a Precision)>,
 }
 
 impl<'i, 'a> Side<'i, 'a> {
@@ -87,6 +89,17 @@ impl<'i, 'a> Side<'i, 'a> {
                 .flat_map(|model| &model.methods)
                 .flat_map(|method| &method.keyword_calls)
                 .map(|(called, keyword)| (called.as_str(), keyword.as_str()))
+                .collect(),
+            precisions: full
+                .modules
+                .iter()
+                .flat_map(|&module| {
+                    module
+                        .data
+                        .iter()
+                        .flat_map(|(_, data)| &data.precisions)
+                        .map(move |precision| (&module.name, precision))
+                })
                 .collect(),
         }
     }
@@ -182,6 +195,7 @@ pub(crate) fn check(versions: &Versions<'_, '_, '_>) -> Vec<Issue> {
         checker.qweb(module);
         checker.js(module);
         checker.code(module);
+        checker.precisions(module);
     }
     issues
 }
@@ -735,6 +749,64 @@ impl Checker<'_, '_, '_, '_> {
                 rule: None,
             },
         );
+    }
+
+    /// Decimal precisions the module finds by name: one a module in scope
+    /// declared in the source and none declares in the target. Odoo then
+    /// rounds with 2 digits, without a word.
+    fn precisions(&mut self, module: &Module) {
+        let (source, target) = (&self.versions.source, &self.versions.target);
+        for (name, at) in &module.precision_refs {
+            let declared = |(owner, found): &&(&ModuleName, &Precision), scope: Scope<'_>| {
+                found.name == *name && scope.has(owner)
+            };
+            let Some(&(owner, before)) = source
+                .precisions
+                .iter()
+                .find(|found| declared(found, self.scope.0))
+            else {
+                continue;
+            };
+            if target
+                .precisions
+                .iter()
+                .any(|found| declared(&found, self.scope.1))
+            {
+                continue;
+            }
+            // The record that declared it, under the same id, perhaps moved
+            // to another module.
+            let local = |owner: &ModuleName, found: &Precision| {
+                let id = qualified(owner, found.id.as_deref()?);
+                Some(id.split_once('.')?.1.to_string())
+            };
+            let id = local(owner, before);
+            let same: Vec<_> = target
+                .precisions
+                .iter()
+                .filter(|(owner, found)| {
+                    self.scope.1.has(owner) && id.is_some() && local(owner, found) == id
+                })
+                .collect();
+            let renamed = match same.as_slice() {
+                [(owner, found)] => Some((
+                    qualified(owner, found.id.as_deref().unwrap_or_default()),
+                    found.name.clone(),
+                    found.location.clone(),
+                )),
+                _ => None,
+            };
+            let evidence = Evidence {
+                before: Some(before.location.clone()),
+                after: renamed.as_ref().map(|(_, _, at)| at.clone()),
+                rule: None,
+            };
+            let problem = Problem::PrecisionGone {
+                name: name.clone(),
+                renamed: renamed.map(|(id, name, _)| (id, name)),
+            };
+            self.push(at, problem, Since::Upgrade, evidence);
+        }
     }
 
     /// A record that only demo data creates, used by a test or by a data

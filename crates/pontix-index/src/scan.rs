@@ -37,6 +37,9 @@ pub struct Module {
     /// Fields and models used by code outside model classes in those files.
     /// Methods of models keep theirs in [`pontix_core::MethodDef::code_refs`].
     pub code_refs: Vec<CodeRef>,
+    /// Decimal precisions the module's code finds by name, outside its
+    /// tests: `digits="Product Price"`, `precision_get("Discount")`.
+    pub precision_refs: Vec<(String, pontix_core::Location)>,
     /// Fields and models used by the module's tests.
     pub test_refs: Vec<CodeRef>,
     /// The XML files of `data`, then `demo`, in load order, with what each
@@ -269,6 +272,7 @@ fn scan_module(
         models: Vec::new(),
         xmlid_refs: loaded.xmlid_refs,
         code_refs: loaded.code_refs,
+        precision_refs: loaded.precision_refs,
         // Filled in once every module is found.
         test_refs: Vec::new(),
         data,

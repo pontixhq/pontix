@@ -371,6 +371,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. Info when a likely successor is found (the suggestion): the upgrade scripts usually move the data there. |
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
 | PTX-D903 | warning | A stored field changes type: its data must be converted. |
+| PTX-D904 | warning | The module finds a decimal precision by a name (`digits="..."`, `precision_get("...")`) that no module declares in 19.0 any more: Odoo rounds with 2 digits instead, without a warning. When a record with the same external id is still there under another name, the message gives it (`Product Unit of Measure` is now `Product Unit`). |
 
 ## What Pontix checks and how
 
@@ -446,7 +447,9 @@ The severity is the one a finding gets when the upgrade causes it.
 - **Tests**: what they use from core, demo data they rely on, records
   they `env.ref`.
 - **Data**: what the upgrade does to stored columns, tables and selection
-  keys of the installed modules.
+  keys of the installed modules, and decimal precisions the module's code
+  rounds with (by name, against the `decimal.precision` records the data
+  files of each version declare).
 
 Every finding is backed by the Odoo source of both versions, or by an
 Odoo rule Pontix names. When Pontix cannot tell, it says nothing rather

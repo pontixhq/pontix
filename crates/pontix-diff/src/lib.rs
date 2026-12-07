@@ -390,6 +390,7 @@ mod tests {
             models,
             xmlid_refs: Vec::new(),
             code_refs: Vec::new(),
+            precision_refs: Vec::new(),
             test_refs: Vec::new(),
             data: Vec::new(),
             addon_imports: Vec::new(),
