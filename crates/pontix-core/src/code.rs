@@ -30,6 +30,10 @@ pub enum CodeRoot {
     /// Its model is known once the method is found on the records' model,
     /// and every definition of it returns records of one model.
     Returned(Box<Returned>),
+    /// What a function of the Odoo framework returns, called by its full
+    /// name: `new_test_user(env, ...)` is `odoo.tests.new_test_user`. Its
+    /// model is known once the framework tells what the function returns.
+    Called(String),
 }
 
 /// What a key of the server configuration holds.

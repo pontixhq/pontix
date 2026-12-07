@@ -392,7 +392,9 @@ The severity is the one a finding gets when the upgrade causes it.
   in Odoo and in every module that overrides it: Pontix follows its result
   only when every definition returns records of one model (an override
   returning what `super()` does counts as agreeing; a returned name
-  counts as what it last holds before that `return`). A test case knows
+  counts as what it last holds before that `return`), and through what
+  a framework function returns when its source makes the model certain
+  (`new_test_user(env)` gives `res.users` records). A test case knows
   what its base classes set up and return, also from another file of the
   module (`from .common import Common`) or another module's tests
   (`TestStockCommon` in `odoo.addons.stock.tests.common`); the keys of values passed to `create`, `write`, `copy`

@@ -10,7 +10,7 @@
 pub use super::config::ConfigKey;
 use std::path::Path;
 
-use pontix_core::Location;
+use pontix_core::{CodeRoot, Location, ModelName};
 use ruff_python_ast::{Expr, Stmt, StmtClassDef, StmtFunctionDef};
 use ruff_python_parser::parse_module;
 use ruff_text_size::Ranged;
@@ -32,6 +32,10 @@ pub struct FrameworkFile {
     pub classes: Vec<FrameworkClass>,
     /// Whether the file could be parsed at all.
     pub parsed: bool,
+    /// Functions at module level whose every `return` gives records of one
+    /// model taken from an environment, as `new_test_user` returns
+    /// `env['res.users'].create(...)`.
+    pub returns: Vec<(String, ModelName)>,
     /// For `odoo.tools.config` only: the keys of the server configuration
     /// it declares, with where, in source order.
     pub config_keys: Vec<ConfigKey>,
@@ -137,6 +141,9 @@ impl Reader<'_> {
                     if def.name.as_str() == "__getattr__" {
                         out.dynamic = true;
                     }
+                    if let Some(model) = self.returned_model(def) {
+                        out.returns.push((def.name.as_str().to_string(), model));
+                    }
                     self.def(def.name.as_str(), self.function(def), stmt, out);
                 }
                 Stmt::ClassDef(class) => {
@@ -239,6 +246,24 @@ impl Reader<'_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The model of the records every `return` of a function gives, when
+    /// an environment gives them: `env['res.users']...`.
+    fn returned_model(&self, def: &StmtFunctionDef) -> Option<ModelName> {
+        let aliases = super::code::Aliases::new();
+        let context = super::code::Context {
+            owner: super::code::Owner::Function,
+            aliases: &aliases,
+            helpers: &super::code::NO_HELPERS,
+            returns: &super::code::NO_RETURNS,
+        };
+        match super::code::returns(&self.source, def, context)? {
+            super::code::Ty::Records(CodeRoot::Model(model), path) if path.is_empty() => {
+                Some(model)
+            }
+            _ => None,
         }
     }
 
@@ -511,6 +536,33 @@ mod tests {
         assert!(class.members[1].deprecated.is_none());
         assert!(file.deprecated.is_none());
         assert!(!file.dynamic);
+    }
+
+    #[test]
+    fn functions_returning_records_of_an_environment_keep_their_model() {
+        let source = [
+            "def new_test_user(env, login=''):",
+            "    if not login:",
+            "        return env['res.users'].browse()",
+            "    return env['res.users'].with_context().create({'login': login})",
+            "def mixed(env):",
+            "    if env:",
+            "        return env['res.users']",
+            "    return env['res.partner']",
+            "def other(value):",
+            "    return value",
+        ]
+        .join("\n");
+        let file = parse_framework(
+            Path::new("odoo/tests/common.py"),
+            &source,
+            "odoo.tests.common",
+            false,
+        );
+        assert_eq!(
+            file.returns,
+            [("new_test_user".to_string(), ModelName::new("res.users"))]
+        );
     }
 
     #[test]

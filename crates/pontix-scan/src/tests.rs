@@ -3099,3 +3099,61 @@ fn decimal_precisions_gone_from_the_target_are_reported_with_the_same_record() {
         "Decimal precision 'Product Unit of Measure' does not exist in 19.0: Odoo rounds with 2 digits instead, without a warning. Record base.decimal_uom, which has the same id, is named 'Product Unit' there."
     );
 }
+
+#[test]
+fn records_a_framework_function_returns_are_followed() {
+    let tests = (
+        "odoo/tests/common.py",
+        "def new_test_user(env, login=''):\n    return env['res.partner'].with_context().create({'name': login})\n\
+         def helper(env):\n    return 1\n",
+    );
+    let files = [
+        ("odoo/__init__.py", ""),
+        ("odoo/tests/__init__.py", "from .common import *\n"),
+        tests,
+    ];
+    let (_old, old) = framework_of(&files);
+    let (_new, new) = framework_of(&files);
+    let code = |mut addons: Addons, framework: pontix_index::Framework| {
+        addons.framework = framework;
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.test_refs = vec![
+            // `cls.user = new_test_user(cls.env)` then `cls.user.fax`.
+            code_ref(
+                CodeRoot::Called("odoo.tests.new_test_user".to_string()),
+                &["fax"],
+                CodeUse::Attribute,
+                95,
+            ),
+            // What `helper` returns is not records.
+            code_ref(
+                CodeRoot::Called("odoo.tests.helper".to_string()),
+                &["fax"],
+                CodeUse::Attribute,
+                96,
+            ),
+        ];
+        addons
+    };
+    let scan = scan(
+        &code(source(), old),
+        &code(target(), new),
+        &[ModuleName::new("custom_sale")],
+        &[],
+    );
+    let found: Vec<(u32, &Problem)> = scan
+        .issues
+        .iter()
+        .filter(|issue| issue.at.file.ends_with("code.py"))
+        .map(|issue| (issue.at.line.get(), &issue.problem))
+        .collect();
+    assert!(
+        matches!(found.as_slice(), [(95, Problem::FieldGone { model, field, .. })]
+            if model.as_str() == "res.partner" && field.as_str() == "fax"),
+        "{found:?}"
+    );
+}

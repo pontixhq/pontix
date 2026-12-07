@@ -76,6 +76,10 @@ impl Checker<'_, '_, '_, '_> {
                 Some(model) => model,
                 None => return,
             },
+            CodeRoot::Called(function) => match self.called(function) {
+                Some(model) => model,
+                None => return,
+            },
         };
         if let Some((model, member)) = self.member_read(&start, &found.path, found.how) {
             let how = tested(ApiUse::Read(model.clone()));
@@ -196,7 +200,16 @@ impl Checker<'_, '_, '_, '_> {
                 self.versions.source.xmlids.get(&id)?.model.clone()
             }
             CodeRoot::Returned(returned) => self.returned(own, returned, depth),
+            CodeRoot::Called(function) => self.called(function),
             CodeRoot::Framework(_) | CodeRoot::Config => None,
+        }
+    }
+
+    /// The model of what a framework function returns, in the source.
+    fn called(&self, function: &str) -> Option<ModelName> {
+        match self.versions.source.framework.lookup(function) {
+            Lookup::Found(api) => api.returns,
+            Lookup::Missing | Lookup::Unknown => None,
         }
     }
 

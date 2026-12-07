@@ -855,7 +855,12 @@ impl<'a, 's> Code<'a, 's> {
                 {
                     Some(Ty::Records(CodeRoot::Own, Vec::new()))
                 }
-                _ => None,
+                // A framework function: what it returns is the framework's
+                // to tell.
+                func => match self.ty(func)? {
+                    Ty::Framework(full) => Some(Ty::Records(CodeRoot::Called(full), Vec::new())),
+                    _ => None,
+                },
             };
         };
         let method = func.attr.as_str();
@@ -896,7 +901,11 @@ impl<'a, 's> Code<'a, 's> {
             }
             // A helper of the same non-model class.
             Ty::Plain => self.returns.get(method).cloned().flatten(),
-            Ty::Env | Ty::Framework(_) => None,
+            Ty::Framework(full) => Some(Ty::Records(
+                CodeRoot::Called(format!("{full}.{method}")),
+                Vec::new(),
+            )),
+            Ty::Env => None,
         }
     }
 
@@ -1019,9 +1028,8 @@ impl<'a, 's> Code<'a, 's> {
         let method = func.attr.as_str();
         let receiver = self.ty(&func.value);
         let mut handled: Vec<&Expr> = Vec::new();
-        if let Some(Ty::Framework(full)) = &receiver
-            && !chained
-        {
+        // Called, it is used whatever the chain after it reads.
+        if let Some(Ty::Framework(full)) = &receiver {
             let root = CodeRoot::Framework(format!("{full}.{method}"));
             self.emit(root, Vec::new(), CodeUse::Attribute, func.start());
         }
@@ -1725,6 +1733,7 @@ mod tests {
             CodeRoot::Xmlid(xmlid) => format!("ref({xmlid})"),
             CodeRoot::Returned(inner) => returned_text(inner),
             CodeRoot::Framework(name) => name.clone(),
+            CodeRoot::Called(function) => format!("{function}()"),
             CodeRoot::Config => "config".to_string(),
         };
         let mut parts = vec![root];
@@ -1742,6 +1751,7 @@ mod tests {
                     CodeRoot::Framework(name) => name.clone(),
                     CodeRoot::Config => "config".to_string(),
                     CodeRoot::Returned(returned) => returned_text(returned),
+                    CodeRoot::Called(function) => format!("{function}()"),
                 };
                 let how = match r.how {
                     CodeUse::Attribute => "attr",
@@ -2023,6 +2033,11 @@ mod tests {
                 "    env['res.partner']._where_calc([])",
                 "    misc.format_date(env, False)",
                 "    sale_order.anything",
+                "    from odoo import fields",
+                "    from odoo.tests import new_test_user",
+                // A framework call is a use of the name, whatever follows.
+                "    fields.first(env['res.partner']).name",
+                "    new_test_user(env).login",
             ]
             .join("\n"),
         );
@@ -2036,9 +2051,15 @@ mod tests {
                 "odoo.tools: import 1",
                 "odoo.osv.expression: import 2",
                 "odoo.tools.misc: import 11",
+                "odoo.fields: import 15",
+                "odoo.tests.new_test_user: import 16",
                 "res.partner: attr 12",
                 "res.partner:_where_calc call 12",
                 "odoo.tools.misc.format_date: attr 13",
+                "odoo.fields.first():name attr 17",
+                "odoo.fields.first: attr 17",
+                "res.partner: attr 17",
+                "odoo.tests.new_test_user():login attr 18",
                 "odoo.tools.ormcache_context: attr 6",
                 "odoo.osv.expression.AND: attr 8",
                 "self:read_group call 9",

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pontix_core::{ConfigKind, Location};
+use pontix_core::{ConfigKind, Location, ModelName};
 use pontix_parsers::{Binding, BindingKind, FrameworkClass, FrameworkFile, parse_framework};
 
 use crate::files::Root;
@@ -54,6 +54,9 @@ pub struct Api {
     pub deprecated: Option<Location>,
     /// Whether it is a module, whose attributes can be looked up in turn.
     pub module: bool,
+    /// For a function: the model of the records it returns, when the
+    /// framework source makes it certain.
+    pub returns: Option<ModelName>,
 }
 
 /// What looking a name up found.
@@ -81,6 +84,7 @@ impl Framework {
                 location: package.location.clone(),
                 deprecated: package.file.deprecated.clone(),
                 module: true,
+                returns: None,
             });
         }
         let Some((parent, name)) = dotted.rsplit_once('.') else {
@@ -113,6 +117,7 @@ impl Framework {
                 location: found.location.clone(),
                 deprecated: None,
                 module: false,
+                returns: None,
             }),
             None => Lookup::Missing,
         }
@@ -172,6 +177,7 @@ impl Framework {
                     location: member.location.clone(),
                     deprecated: member.deprecated.clone(),
                     module: false,
+                    returns: None,
                 });
             }
             pending.extend(found.bases.iter().map(String::as_str));
@@ -199,6 +205,12 @@ impl Framework {
                     location: binding.location.clone(),
                     deprecated: deprecated.clone(),
                     module: false,
+                    returns: package
+                        .file
+                        .returns
+                        .iter()
+                        .find(|(function, _)| function == name)
+                        .map(|(_, model)| model.clone()),
                 }),
                 BindingKind::From {
                     module: from,
@@ -276,6 +288,7 @@ pub fn framework(core: &Path) -> Framework {
                         location: member.location.clone(),
                         deprecated: member.deprecated.clone(),
                         module: false,
+                        returns: None,
                     },
                 )
             })
@@ -367,6 +380,7 @@ fn outside(module: &str, binding: &Binding) -> Lookup {
         location: binding.location.clone(),
         deprecated: None,
         module: false,
+        returns: None,
     })
 }
 
