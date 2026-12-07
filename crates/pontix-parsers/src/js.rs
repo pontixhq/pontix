@@ -50,7 +50,10 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
             imported: match &entry.import_name {
                 ImportImportName::Name(name) => Imported::Name(name.name.to_string()),
                 ImportImportName::Default(_) => Imported::Default,
-                ImportImportName::NamespaceObject => Imported::Namespace,
+                // `import source x`: the module's source, no export of it.
+                ImportImportName::NamespaceObject | ImportImportName::Source(_) => {
+                    Imported::Namespace
+                }
             },
             local: entry.local_name.name.to_string(),
             location: at(entry.local_name.span),
@@ -526,6 +529,12 @@ impl Patches<'_, '_> {
             .iter()
             .filter_map(|property| match property {
                 ObjectPropertyKind::ObjectProperty(property) => property
+                    .key
+                    .static_name()
+                    .map(|name| (name.display().to_string(), (self.reader.at)(property.span))),
+                // `duplicate() {}` and `get extraLines() {}`: what a patch
+                // mostly overrides.
+                ObjectPropertyKind::MethodProperty(property) => property
                     .key
                     .static_name()
                     .map(|name| (name.display().to_string(), (self.reader.at)(property.span))),
