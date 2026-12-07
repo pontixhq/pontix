@@ -371,8 +371,9 @@ The severity is the one a finding gets when the upgrade causes it.
   declarations (type, comodel, `related`, `compute`, selection keys,
   parameters, also fields set with `setattr` after the class), method
   overrides (gone, parameters, core body changed), `@api.depends` /
-  `onchange` / `constrains` paths, and `search=` methods that wait for
-  operators the target's ORM no longer passes.
+  `onchange` / `constrains` paths, `search=` methods that wait for
+  operators the target's ORM no longer passes, and `_sql_constraints`,
+  which 19.0 no longer reads.
 - **Python code** in methods and tests: fields and models reached through
   `self`, `self.env[...]`, `env.ref(...)`, `Form(...)`, comprehensions and
   local variables, and through what a method returns
@@ -387,7 +388,13 @@ The severity is the one a finding gets when the upgrade causes it.
   and `Command`s, also when a local name holds them (`vals = {...}`,
   `vals.update(...)`, `vals["key"] = ...`) or a method of the same class
   returns them (`create(self._prepare_values())`); framework imports and calls (`odoo.fields.first`,
-  `odoo.osv`, `BaseModel` methods), against the framework of each version;
+  `odoo.osv`, `BaseModel` methods, and `BaseModel` attributes read
+  without a call, such as `self._cr` or `self._context`), against the
+  framework of each version and what it marks deprecated
+  (`@api.deprecated`, a "Deprecated" docstring, a `DeprecationWarning`);
+  imports of other addons' Python code (`from odoo.addons.sale.models
+  import sale_order`), in the code and the tests, against the addon
+  folders of each version;
   and the server configuration keys the code reads (`config["key"]`,
   `config.get("key")`, also at module level), against the keys
   `odoo/tools/config.py` declares in each version, with the kind of value
@@ -470,9 +477,10 @@ Pontix is before 1.0: what may change, and what stays.
 - **Behavior**: `PTX-P403` says a core method you override changed; it
   does not say whether your override is still right.
 - **Odoo's upgrade scripts** are not read: a `PTX-D901` may be handled by
-  an upgrade script, and Odoo's `upgrade_code` tool (run it first) fixes
-  some syntax Pontix deliberately does not report, such as
-  `_sql_constraints`.
+  an upgrade script. Odoo's `upgrade_code` tool (run it first) rewrites
+  some syntax too; `_sql_constraints` is still reported (`PTX-M104`),
+  because a module that keeps it loses its constraints without an
+  error.
 - **Data in your database** (records created by users, studio
   customizations, server actions written in the UI) is not seen: Pontix
   reads source code only.

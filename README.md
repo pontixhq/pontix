@@ -96,7 +96,7 @@ stock_picking_invoicing
          evidence: [18.0] odoo/fields.py:74 · gone in 19.0
   WARN   PTX-A102  BaseModel.read_group is deprecated in 19.0 (called on stock.picking records): it still works, but core warns that it will go.
          at: stock_picking_invoicing/models/stock_picking_type.py:19
-         evidence: [18.0] odoo/models.py:2819 · [19.0] odoo/orm/models.py:2755
+         evidence: [18.0] odoo/models.py:2819 · [19.0] odoo/orm/models.py:2754
   INFO   PTX-P403  Core logic this override of stock.picking.action_assign extends changed in 19.0: check its behavior.
          at: stock_picking_invoicing/models/stock_picking.py:40
          evidence: [18.0] addons/stock/models/stock_picking.py:1190 · [19.0] addons/stock/models/stock_picking.py:1233
