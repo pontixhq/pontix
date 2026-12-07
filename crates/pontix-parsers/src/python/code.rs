@@ -1459,7 +1459,15 @@ pub(super) fn returns(
     code.bind_body(&def.body);
     let mut found: Option<Ty> = None;
     for value in values {
-        let ty = code.ty(value).filter(|ty| matches!(ty, Ty::Records(..)))?;
+        // `return name` gives what the name last holds there, when that is
+        // certain; otherwise what it holds anywhere in the method.
+        let reaching = match value {
+            Expr::Name(name) => reaching(&def.body, value, name.id.as_str()),
+            _ => None,
+        };
+        let ty = code
+            .ty(reaching.unwrap_or(value))
+            .filter(|ty| matches!(ty, Ty::Records(..)))?;
         match &found {
             None => found = Some(ty),
             Some(known) if *known != ty => return None,
@@ -1498,6 +1506,133 @@ pub(super) fn class_returns(
         found = round;
     }
     found
+}
+
+/// What `name` holds where `value` is returned: the value of the last
+/// `name = ...` before that `return`, on the way out through the blocks
+/// around it. `None` when that is not certain, as when a branch before it,
+/// a loop or a `try` around it, or an unpacking assigns the name.
+fn reaching<'e>(body: &'e [Stmt], value: &Expr, name: &str) -> Option<&'e Expr> {
+    match reach(body, value, name) {
+        Reach::Value(found) => Some(found),
+        _ => None,
+    }
+}
+
+enum Reach<'e> {
+    /// The `return` is not in the block.
+    Absent,
+    /// It is, and nothing before it in the block assigns the name.
+    Open,
+    /// The value the name last holds.
+    Value(&'e Expr),
+    /// Assigned in a way Pontix cannot follow.
+    Unknown,
+}
+
+fn reach<'e>(body: &'e [Stmt], value: &Expr, name: &str) -> Reach<'e> {
+    for (index, stmt) in body.iter().enumerate() {
+        let here = matches!(stmt, Stmt::Return(ret)
+            if ret.value.as_deref().is_some_and(|found| std::ptr::eq(found, value)));
+        if !here {
+            let inner = blocks(stmt)
+                .into_iter()
+                .map(|block| reach(block, value, name))
+                .find(|found| !matches!(found, Reach::Absent));
+            match inner {
+                None => continue,
+                Some(Reach::Open) => {}
+                Some(decided) => return decided,
+            }
+            // Out of a loop or a `try`, an assignment in any of its blocks
+            // may have run last; `with ... as name` assigns before its body.
+            let around = matches!(stmt, Stmt::For(_) | Stmt::While(_) | Stmt::Try(_))
+                || matches!(stmt, Stmt::With(with) if with.items.iter().any(|item| {
+                    item.optional_vars
+                        .as_deref()
+                        .is_some_and(|target| names(target).iter().any(|bound| bound == name))
+                }));
+            if around && assigns(std::slice::from_ref(stmt), name) {
+                return Reach::Unknown;
+            }
+        }
+        for before in body[..index].iter().rev() {
+            if let Stmt::Assign(assign) = before
+                && let [Expr::Name(target)] = assign.targets.as_slice()
+                && target.id.as_str() == name
+            {
+                return Reach::Value(&assign.value);
+            }
+            if assigns(std::slice::from_ref(before), name) {
+                return Reach::Unknown;
+            }
+        }
+        return Reach::Open;
+    }
+    Reach::Absent
+}
+
+/// The blocks a compound statement holds; nested functions and classes are
+/// their own scope.
+fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
+    match stmt {
+        Stmt::If(if_stmt) => std::iter::once(&if_stmt.body[..])
+            .chain(
+                if_stmt
+                    .elif_else_clauses
+                    .iter()
+                    .map(|clause| &clause.body[..]),
+            )
+            .collect(),
+        Stmt::For(for_stmt) => vec![&for_stmt.body, &for_stmt.orelse],
+        Stmt::While(while_stmt) => vec![&while_stmt.body, &while_stmt.orelse],
+        Stmt::With(with) => vec![&with.body],
+        Stmt::Try(try_stmt) => std::iter::once(&try_stmt.body[..])
+            .chain(try_stmt.handlers.iter().map(|handler| {
+                let ruff_python_ast::ExceptHandler::ExceptHandler(handler) = handler;
+                &handler.body[..]
+            }))
+            .chain([&try_stmt.orelse[..], &try_stmt.finalbody[..]])
+            .collect(),
+        Stmt::Match(match_stmt) => match_stmt.cases.iter().map(|case| &case.body[..]).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether any statement of `stmts`, or of the blocks they hold, binds
+/// `name`.
+fn assigns(stmts: &[Stmt], name: &str) -> bool {
+    stmts.iter().any(|stmt| {
+        let bound = |target: &Expr| names(target).iter().any(|found| found == name);
+        let here = match stmt {
+            Stmt::Assign(assign) => assign.targets.iter().any(bound),
+            Stmt::AnnAssign(assign) => bound(&assign.target),
+            Stmt::AugAssign(assign) => bound(&assign.target),
+            Stmt::For(for_stmt) => bound(&for_stmt.target),
+            Stmt::With(with) => with
+                .items
+                .iter()
+                .any(|item| item.optional_vars.as_deref().is_some_and(bound)),
+            Stmt::Import(import) => import.names.iter().any(|alias| {
+                alias
+                    .asname
+                    .as_ref()
+                    .unwrap_or(&alias.name)
+                    .as_str()
+                    .split('.')
+                    .next()
+                    == Some(name)
+            }),
+            Stmt::ImportFrom(import) => import
+                .names
+                .iter()
+                .any(|alias| alias.asname.as_ref().unwrap_or(&alias.name).as_str() == name),
+            Stmt::FunctionDef(def) => def.name.as_str() == name,
+            Stmt::ClassDef(class) => class.name.as_str() == name,
+            _ => false,
+        };
+        here || blocks(stmt).into_iter().any(|block| assigns(block, name))
+    })
 }
 
 /// The values `body` returns, without the bare `return`, `None` and
@@ -1985,6 +2120,24 @@ mod tests {
                 "        return {'type': 'ir.actions.act_window'}",
                 "    def _nothing(self):",
                 "        self.ensure_one()",
+                // A name assigned twice: what it holds where it is returned.
+                "    def _current(self):",
+                "        website_id = self.env.context.get('website_id')",
+                "        if website_id:",
+                "            return self.browse(website_id)",
+                "        website_id = self.browse(1).exists()",
+                "        return website_id",
+                "    def _branch(self):",
+                "        res = self.env['res.partner']",
+                "        if self:",
+                "            res = self.env['res.users']",
+                "        return res",
+                "    def _loop(self):",
+                "        res = self.env['res.partner']",
+                "        for line in self:",
+                "            if line:",
+                "                return res",
+                "            res = self.env['res.users']",
             ]
             .join("\n"),
         );
@@ -2020,6 +2173,10 @@ mod tests {
             ("_mixed", "-"),
             ("_action", "-"),
             ("_nothing", "-"),
+            ("_current", "self"),
+            // A branch or a loop may have assigned it last.
+            ("_branch", "-"),
+            ("_loop", "-"),
         ];
         let expected: Vec<(String, String)> = expected
             .iter()
