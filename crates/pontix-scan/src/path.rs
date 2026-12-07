@@ -8,7 +8,7 @@ use pontix_index::registry::{FieldView, ModelView};
 
 /// Fields every model has without declaring them, with their comodel
 /// (`BaseModel` in `odoo/orm/models.py`).
-const MAGIC_FIELDS: [(&str, Option<&str>); 6] = [
+pub(crate) const MAGIC_FIELDS: [(&str, Option<&str>); 6] = [
     ("id", None),
     ("display_name", None),
     ("create_date", None),

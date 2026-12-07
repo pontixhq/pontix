@@ -813,7 +813,9 @@ impl<'a, 's> Code<'a, 's> {
                 if attr == "_origin" {
                     return Some(Ty::Records(root, path));
                 }
-                if attr.starts_with('_') || NOT_FIELDS.contains(&attr) {
+                // `_cr`, `_context` and other private names are no fields, but
+                // the check reads them as `BaseModel` members.
+                if NOT_FIELDS.contains(&attr) {
                     return None;
                 }
                 path.push(attr.to_string());
@@ -1570,6 +1572,8 @@ mod tests {
                 "self:order_line.product_uom.name attr 6",
                 "self:partner_id attr 7",
                 "self:partner_id.email vals 7",
+                // Read as a `BaseModel` member, deprecated in 19.
+                "self:_context attr 8",
             ]
         );
     }

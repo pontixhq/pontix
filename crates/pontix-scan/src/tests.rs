@@ -1179,7 +1179,7 @@ fn framework_names_and_model_methods_report_what_changed() {
         ),
         (
             "odoo/models.py",
-            "class BaseModel:\n    def read_group(self): pass\n    def _where_calc(self): pass\n    def search(self): pass\n",
+            "class BaseModel:\n    def read_group(self): pass\n    def _where_calc(self): pass\n    def search(self): pass\n    _cr = property(lambda self: self.env.cr)\n",
         ),
     ]);
     let (_new, new) = framework_of(&[
@@ -1194,7 +1194,7 @@ fn framework_names_and_model_methods_report_what_changed() {
         ),
         (
             "odoo/orm/models.py",
-            "class BaseModel:\n    def read_group(self):\n        \"\"\"Deprecated - use _read_group\"\"\"\n    def search(self): pass\n",
+            "class BaseModel:\n    def read_group(self):\n        \"\"\"Deprecated - use _read_group\"\"\"\n    def search(self): pass\n    @property\n    @api.deprecated('use self.env.cr')\n    def _cr(self):\n        return self.env.cr\n",
         ),
     ]);
     let code = |mut addons: Addons, framework: pontix_index::Framework| {
@@ -1222,6 +1222,8 @@ fn framework_names_and_model_methods_report_what_changed() {
                 CodeUse::Call,
                 74,
             ),
+            // Read, not called: `self._cr.execute(...)`.
+            code_ref(CodeRoot::Own, &["_cr", "execute"], CodeUse::Call, 75),
         ];
         custom.code_refs = vec![
             code_ref(
@@ -1283,6 +1285,13 @@ fn framework_names_and_model_methods_report_what_changed() {
                 Problem::ApiDeprecated {
                     api: api("BaseModel.read_group"),
                     how: ApiUse::Call(name("res.partner")),
+                }
+            ),
+            (
+                75,
+                Problem::ApiDeprecated {
+                    api: api("BaseModel._cr"),
+                    how: ApiUse::Read(name("sale.order")),
                 }
             ),
             (

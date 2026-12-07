@@ -482,6 +482,8 @@ pub enum ApiUse {
     Attribute,
     /// Calls it on records of the model.
     Call(ModelName),
+    /// Reads it on records of the model without calling it: `self._cr`.
+    Read(ModelName),
     /// Calls it on the model through the ORM in the web client:
     /// `orm.call(model, method)`.
     OrmCall(ModelName),

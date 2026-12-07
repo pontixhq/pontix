@@ -345,8 +345,8 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change; error when the override passes a dropped one to `super()` by keyword, or when core calls it with a new keyword the override does not take). |
 | PTX-P403 | warning | A core method the module overrides does something else: check the override (info when it calls `super()`). |
 | PTX-P404 | warning | A core method the module overrides without `super()` is gone. |
-| PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone. |
-| PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target. |
+| PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone, or a `BaseModel` attribute it reads (`self._transient_max_hours` on a regular model in 19.0). |
+| PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target: marked with `@api.deprecated`, a "Deprecated" docstring or a `DeprecationWarning`. Covers `BaseModel` attributes read without a call, such as `self._cr`, `self._uid` and `self._context` in 19.0. |
 | PTX-A103 | warning | A field's `search=` method waits for `'='`, `'!='` or `'<>'`, handles neither `'in'` nor `'not in'`, and never returns `NotImplemented`: Odoo 19 normalizes conditions before calling it, so the search takes another branch or fails. |
 | PTX-A104 | error | A server configuration key the module reads is no longer declared by the target (`config['demo']`, `config['root_path']`): `config[...]` raises `KeyError`; `config.get(...)` (a warning) silently gives its default. |
 | PTX-A105 | warning | A server configuration key the module reads holds another kind of value in the target, such as `db_name`, `addons_path` or `server_wide_modules`: text in 18.0, a list in 19.0. A value only tested (`"x" in config[...]`, `if config[...]:`) is not reported. |

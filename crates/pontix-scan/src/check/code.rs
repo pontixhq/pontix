@@ -6,7 +6,7 @@
 //! in the version upgraded from. Anything else may be a Python attribute
 //! Pontix cannot see, and is left alone.
 
-use pontix_core::{CodeRef, CodeRoot, CodeUse, Location, ModelName, Records, Returned};
+use pontix_core::{CodeRef, CodeRoot, CodeUse, FieldName, Location, ModelName, Records, Returned};
 use pontix_index::registry::{Xmlid, qualified};
 use pontix_index::{Lookup, Module};
 
@@ -15,7 +15,7 @@ use super::{Checker, find_method_in, method_defs};
 /// How many methods deep Pontix follows what a method returns: a helper
 /// returning what another helper returns, and so on.
 const RETURN_DEPTH: usize = 8;
-use crate::path::{Walk, lookup, reach, walk};
+use crate::path::{MAGIC_FIELDS, Walk, lookup, reach, walk};
 use crate::{ApiUse, ConfigKindChange, ConfigRead, Evidence, ModelUse, PathUse, Problem, Since};
 
 impl Checker<'_, '_, '_, '_> {
@@ -77,6 +77,10 @@ impl Checker<'_, '_, '_, '_> {
                 None => return,
             },
         };
+        if let Some((model, member)) = self.member_read(&start, &found.path, found.how) {
+            let how = tested(ApiUse::Read(model.clone()));
+            return self.method_call(&model, member, how, &found.location);
+        }
         if matches!(found.how, CodeUse::Call | CodeUse::OrmCall) {
             let Some((method, path)) = found.path.split_last() else {
                 return;
@@ -98,6 +102,37 @@ impl Checker<'_, '_, '_, '_> {
             PathUse::Code(found.how)
         };
         self.code_path(&start, &found.path, how, &found.location);
+    }
+
+    /// A `BaseModel` attribute read on records rather than called, such as
+    /// `_cr` in `self._cr.execute()`: the records' model and the attribute.
+    fn member_read<'p>(
+        &self,
+        start: &ModelName,
+        path: &'p [String],
+        how: CodeUse,
+    ) -> Option<(ModelName, &'p str)> {
+        let source = &self.versions.source;
+        let called = matches!(how, CodeUse::Call | CodeUse::OrmCall);
+        for (index, segment) in path.iter().enumerate() {
+            if called && index + 1 == path.len() {
+                return None;
+            }
+            let model = reach(&source.models, self.scope.0, start, &path[..index])?;
+            let view = source.models.get(&model)?;
+            let field = FieldName::new(segment.as_str());
+            if lookup(view, &field, self.scope.0).is_some()
+                || MAGIC_FIELDS.iter().any(|(name, _)| name == segment)
+            {
+                continue;
+            }
+            return source
+                .framework
+                .base_model(segment)
+                .is_some()
+                .then_some((model, segment.as_str()));
+        }
+        None
     }
 
     /// The model of the records a method returns, in the version upgraded

@@ -617,6 +617,7 @@ fn api_use(how: &ApiUse) -> String {
         ApiUse::Import => "imported".to_string(),
         ApiUse::Attribute => "used through an imported module".to_string(),
         ApiUse::Call(model) => format!("called on {model} records"),
+        ApiUse::Read(model) => format!("used on {model} records"),
         ApiUse::OrmCall(model) => {
             format!("called on {model} through the ORM in web client code")
         }

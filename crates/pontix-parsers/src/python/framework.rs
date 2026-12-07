@@ -259,6 +259,14 @@ impl Reader<'_> {
 
     /// Where core marks the function deprecated, if it does.
     fn function(&self, def: &StmtFunctionDef) -> Option<Location> {
+        // `@api.deprecated("...")`, as Odoo 19 marks `_cr` and `read_group`.
+        if let Some(decorator) = def
+            .decorator_list
+            .iter()
+            .find(|decorator| is_deprecated(&decorator.expression))
+        {
+            return Some(self.source.location(decorator.range.start()));
+        }
         let docstring = def.body.first().and_then(|first| match first {
             Stmt::Expr(expr) => match &*expr.value {
                 Expr::StringLiteral(literal) => Some(literal.value.to_str()),
@@ -348,6 +356,16 @@ impl Reader<'_> {
             Some(module) => format!("{base}.{module}"),
             None => base,
         })
+    }
+}
+
+/// `deprecated` or `api.deprecated`, called with a message or not.
+fn is_deprecated(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call(call) => is_deprecated(&call.func),
+        Expr::Name(name) => name.id.as_str() == "deprecated",
+        Expr::Attribute(attribute) => attribute.attr.as_str() == "deprecated",
+        _ => false,
     }
 }
 
@@ -493,6 +511,42 @@ mod tests {
         assert!(class.members[1].deprecated.is_none());
         assert!(file.deprecated.is_none());
         assert!(!file.dynamic);
+    }
+
+    #[test]
+    fn a_deprecated_decorator_deprecates_the_member() {
+        let source = [
+            "class BaseModel:",
+            "    @property",
+            "    @api.deprecated('Deprecated since 19.0, use self.env.cr directly')",
+            "    def _cr(self):",
+            "        return self.env.cr",
+            "    @deprecated",
+            "    def old(self): pass",
+            "    @api.model",
+            "    def search(self): pass",
+        ]
+        .join("\n");
+        let file = parse_framework(
+            Path::new("odoo/orm/models.py"),
+            &source,
+            "odoo.orm.models",
+            false,
+        );
+        let deprecated: Vec<(&str, Option<u32>)> = file.classes[0]
+            .members
+            .iter()
+            .map(|member| {
+                (
+                    member.name.as_str(),
+                    member.deprecated.as_ref().map(|at| at.line.get()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            deprecated,
+            [("_cr", Some(3)), ("old", Some(6)), ("search", None)]
+        );
     }
 
     #[test]
