@@ -1,5 +1,8 @@
 # Weekly dependency updates. Minor and patch updates of crates come as one
 # pull request; a major update gets its own, as it may need code changes.
+# The oxc and ruff crates are released together and only build together:
+# each family comes as one pull request, whatever the update. A dependency
+# takes the first group that matches it.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -7,6 +10,10 @@ updates:
     schedule:
       interval: weekly
     groups:
+      oxc:
+        patterns: ["oxc_*"]
+      ruff:
+        patterns: ["ruff_*"]
       crates:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
