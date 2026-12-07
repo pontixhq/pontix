@@ -312,9 +312,10 @@ impl Checker<'_, '_, '_, '_> {
                 },
                 None,
             ),
+            // Also when the model's own override is gone and calls now reach
+            // the deprecated `BaseModel` one.
             Some(api)
-                if !defined_before
-                    && api.deprecated.is_some()
+                if api.deprecated.is_some()
                     && base_before.is_some_and(|base| base.deprecated.is_none()) =>
             {
                 (

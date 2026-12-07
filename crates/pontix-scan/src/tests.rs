@@ -1063,6 +1063,13 @@ fn framework_names_and_model_methods_report_what_changed() {
             code_ref(CodeRoot::Own, &["search"], CodeUse::Call, 72),
             // Neither a model method nor a BaseModel one before.
             code_ref(CodeRoot::Own, &["helper"], CodeUse::Call, 73),
+            // res.partner overrode it before; in the target calls reach BaseModel's.
+            code_ref(
+                CodeRoot::Own,
+                &["partner_id", "read_group"],
+                CodeUse::Call,
+                74,
+            ),
         ];
         custom.code_refs = vec![
             code_ref(
@@ -1086,8 +1093,12 @@ fn framework_names_and_model_methods_report_what_changed() {
         )];
         addons
     };
+    let mut before = code(source(), old);
+    before.modules[0].models[0]
+        .methods
+        .push(method("base/models.py", "read_group", &[], 9, 9));
     let scan = scan(
-        &code(source(), old),
+        &before,
         &code(target(), new),
         &[ModuleName::new("custom_sale")],
         &[],
@@ -1112,6 +1123,13 @@ fn framework_names_and_model_methods_report_what_changed() {
                 71,
                 Problem::ApiGone {
                     api: api("BaseModel._where_calc"),
+                    how: ApiUse::Call(name("res.partner")),
+                }
+            ),
+            (
+                74,
+                Problem::ApiDeprecated {
+                    api: api("BaseModel.read_group"),
                     how: ApiUse::Call(name("res.partner")),
                 }
             ),
