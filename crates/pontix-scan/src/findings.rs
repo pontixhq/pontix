@@ -535,21 +535,29 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 Some(_) => format!("Stored field {subject} ({storage:?})"),
                 None => format!("The table of model {subject}"),
             };
+            let successor = renamed.as_ref().map(|renamed| match &renamed.to.1 {
+                Some(field) => format!("{}.{field}", renamed.to.0),
+                None => renamed.to.0.to_string(),
+            });
+            // A schema change seen in the source, not data seen lost: Pontix
+            // does not read the upgrade scripts that may move the data.
+            let message = match &successor {
+                Some(successor) => format!(
+                    "{what} goes away in {target}; {successor} probably takes its place, and Odoo's upgrade scripts usually move the data: check that they do."
+                ),
+                None => format!(
+                    "{what} goes away in {target}, and Pontix finds nothing that takes its place: its data is lost unless an upgrade script moves it."
+                ),
+            };
             Classified {
-                suggestion: renamed.as_ref().map(|renamed| Suggestion {
-                    rename_to: match &renamed.to.1 {
-                        Some(field) => format!("{}.{field}", renamed.to.0),
-                        None => renamed.to.0.to_string(),
-                    },
-                    confidence: renamed.confidence,
+                severity: successor.is_some().then_some(Severity::Info),
+                suggestion: renamed.as_ref().zip(successor).map(|(renamed, rename_to)| {
+                    Suggestion {
+                        rename_to,
+                        confidence: renamed.confidence,
+                    }
                 }),
-                ..plain(
-                    PtxCode::D901,
-                    subject,
-                    format!(
-                        "{what} goes away in {target}, with its data, unless an upgrade script moves it."
-                    ),
-                )
+                ..plain(PtxCode::D901, subject, message)
             }
         }
         Problem::SelectionKeysGone { model, field, keys } => plain(

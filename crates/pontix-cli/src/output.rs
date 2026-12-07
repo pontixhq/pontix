@@ -214,10 +214,10 @@ pub(crate) fn text(
     } else {
         "Core and dependency data"
     };
-    let [core_errors, core_warnings, _] = counts(core.iter().copied());
+    let [core_errors, core_warnings, core_infos] = counts(core.iter().copied());
     let _ = writeln!(
         out,
-        "{others}: {core_errors} error(s) · {core_warnings} warning(s)"
+        "{others}: {core_errors} error(s) · {core_warnings} warning(s) · {core_infos} info"
     );
 
     for notice in notices {

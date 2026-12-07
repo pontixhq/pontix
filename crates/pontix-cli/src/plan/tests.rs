@@ -114,6 +114,30 @@ fn reports_findings_as_text_with_relative_paths() {
 }
 
 #[test]
+fn core_data_alone_never_fails_the_run() {
+    let finding = |module: &str, severity| Finding {
+        code: pontix_core::PtxCode::D901,
+        severity,
+        category: pontix_core::Category::DataLoss,
+        module: ModuleName::new(module),
+        subject: String::new(),
+        message: String::new(),
+        locations: Vec::new(),
+        basis: pontix_core::Basis::Rule(""),
+        suggestion: None,
+    };
+    let selected = [ModuleName::new("mine")];
+    let core = [finding("base", Severity::Error)];
+    assert!(!fails(&core, &selected, FailOn::Warning));
+    let mine = [
+        finding("base", Severity::Error),
+        finding("mine", Severity::Warning),
+    ];
+    assert!(fails(&mine, &selected, FailOn::Warning));
+    assert!(!fails(&mine, &selected, FailOn::Error));
+}
+
+#[test]
 fn reports_findings_as_json_with_a_schema_version() {
     let trees = Trees::new();
     let args = PlanArgs {
@@ -290,11 +314,11 @@ fn core_data_is_counted_per_module_unless_asked_in_full() {
     args.core_data = CoreData::Summary;
     let (summary, _) = plan(&args, false).expect("a report");
     assert!(
-        summary.contains("Core data: 1 error(s) · 0 warning(s)"),
+        summary.contains("Core data: 0 error(s) · 1 warning(s) · 0 info"),
         "{summary}"
     );
     assert!(
-        summary.contains("  base  1 error(s) · 0 warning(s)  (PTX-D901 1)"),
+        summary.contains("  base  0 error(s) · 1 warning(s)  (PTX-D901 1)"),
         "{summary}"
     );
     assert!(

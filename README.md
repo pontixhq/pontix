@@ -77,7 +77,7 @@ Pontix plan 18.0 -> 19.0 · 1 module(s) checked
 
 Custom modules: 9 error(s) · 2 warning(s) · 8 info
   code break 11 · data loss 0 · data risk 0 · behavior 0 · housekeeping 0
-Core and dependency data: 118 error(s) · 11 warning(s)
+Core and dependency data: 0 error(s) · 104 warning(s) · 25 info
 
 stock_picking_invoicing
   ERROR  PTX-M002  Manifest version 18.0.2.0.3 is not a 19.0 version: Odoo skips the module without an error.
@@ -103,9 +103,9 @@ stock_picking_invoicing
   ...
 
 Core and dependency data (every database with these modules installed)
-  account        39 error(s) · 4 warning(s)  (PTX-D901 39, PTX-D902 4)
-  base           19 error(s) · 6 warning(s)  (PTX-D901 19, PTX-D902 1, PTX-D903 5)
-  stock          31 error(s) · 0 warning(s)  (PTX-D901 31)
+  account        0 error(s) · 39 warning(s) · 4 info  (PTX-D901 39, PTX-D902 4)
+  base           0 error(s) · 17 warning(s) · 8 info  (PTX-D901 19, PTX-D902 1, PTX-D903 5)
+  stock          0 error(s) · 24 warning(s) · 7 info  (PTX-D901 31)
   ...
   Every finding: --core-data full, or --format json.
 

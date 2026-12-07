@@ -88,7 +88,7 @@ pontix plan --from 18.0 --to 19.0 \
 | `--format text\|json` | `text` (default) for people, `json` for tools and AI agents. |
 | `--core-data summary\|full` | In the text report, what core and third-party dependencies do to data: a count per module (`summary`, default) or every finding (`full`). The JSON report always has every finding. |
 | `--output FILE` | Write the report to a file instead of the screen. |
-| `--fail-on error\|warning` | Exit with code 1 when a finding is at least this severe. |
+| `--fail-on error\|warning` | Exit with code 1 when a finding of the modules being checked is at least this severe. Core and dependency data never fail a run. |
 
 Pontix prints `pontix: checking N module(s) ...` on stderr, then the
 report. Colors are used on a terminal only; `NO_COLOR` turns them off. On
@@ -240,14 +240,18 @@ sale_mrp_bom
   every database with these modules installed, whatever your code does:
   stored columns and tables that go away (`PTX-D901`), selection keys
   that are dropped (`PTX-D902`), stored fields that change type
-  (`PTX-D903`). Odoo's own upgrade scripts may handle them; Pontix shows
-  them so that you check. By default the text report counts them per
-  module and code:
+  (`PTX-D903`). These are schema changes Pontix sees in the source, not
+  data it sees lost: Odoo's own upgrade scripts, which Pontix does not
+  read, may move or convert the data first. A column or table that goes
+  away is a warning when Pontix finds nothing taking its place, and info
+  when it finds a likely successor (shown as the suggestion). They never
+  fail a run with `--fail-on`. By default the text report counts them
+  per module and code:
 
   ```text
   Core data (every database with these modules installed)
-    account     39 error(s) · 4 warning(s)  (PTX-D901 39, PTX-D902 4)
-    base        19 error(s) · 6 warning(s)  (PTX-D901 19, PTX-D902 1, PTX-D903 5)
+    account     0 error(s) · 39 warning(s) · 4 info  (PTX-D901 39, PTX-D902 4)
+    base        0 error(s) · 17 warning(s) · 8 info  (PTX-D901 19, PTX-D902 1, PTX-D903 5)
     Every finding: --core-data full, or --format json.
   ```
 
@@ -311,7 +315,7 @@ sale_mrp_bom
 | Code | Meaning |
 | --- | --- |
 | 0 | The plan ran; no finding reached `--fail-on`. |
-| 1 | A finding reached `--fail-on`. |
+| 1 | A finding of the modules being checked reached `--fail-on`. |
 | 2 | Bad input: a folder that does not exist, an Odoo tree without `odoo/release.py`, an unknown version, a module in `--modules` that is not in `--addons`. |
 
 ```sh
@@ -359,7 +363,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-R602 | warning | A data file loaded without demo data refers to a record only demo data creates: installing on a database without demo data fails. |
 | PTX-X301 | error | An inheriting view's XPath or locator (`<field>`, `<button name>`, ...) finds nothing in the view it inherits, as the target version makes it. |
 | PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. One finding per module. |
-| PTX-D901 | error | A stored column or table goes away, and its data with it. |
+| PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. Info when a likely successor is found (the suggestion): the upgrade scripts usually move the data there. |
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
 | PTX-D903 | warning | A stored field changes type: its data must be converted. |
 
@@ -476,8 +480,9 @@ Pontix is before 1.0: what may change, and what stays.
     definitions return different things (records or a dict, an action).
 - **Behavior**: `PTX-P403` says a core method you override changed; it
   does not say whether your override is still right.
-- **Odoo's upgrade scripts** are not read: a `PTX-D901` may be handled by
-  an upgrade script. Odoo's `upgrade_code` tool (run it first) rewrites
+- **Odoo's upgrade scripts** are not read: a `PTX-D901` says a column or
+  table goes away, not that its data is lost; an upgrade script may move
+  it. Odoo's `upgrade_code` tool (run it first) rewrites
   some syntax too; `_sql_constraints` is still reported (`PTX-M104`),
   because a module that keeps it loses its constraints without an
   error.

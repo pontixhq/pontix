@@ -100,7 +100,9 @@ pub enum PtxCode {
     /// A test relies on a record only demo data creates, and the target
     /// makes databases without demo data by default.
     T802,
-    /// A stored column or table goes away, and its data with it.
+    /// A stored column or table goes away. Odoo's upgrade scripts, which
+    /// Pontix does not read, may move its data first; with a likely
+    /// successor found, it is only worth knowing.
     D901,
     /// A selection field no longer accepts keys rows may hold.
     D902,
@@ -168,6 +170,7 @@ impl PtxCode {
             | Self::T802
             | Self::R602
             | Self::M104
+            | Self::D901
             | Self::D902
             | Self::D903 => Severity::Warning,
             _ => Severity::Error,

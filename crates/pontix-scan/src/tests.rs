@@ -991,6 +991,10 @@ fn findings_group_issues_with_a_code_severity_and_basis() {
         .expect("the data finding");
     assert_eq!(data.module.as_str(), "sale");
     assert!(matches!(&data.basis, Basis::Core(core) if core.after().is_none()));
+    // A column dropped with nothing found in its place: worth a look, not
+    // proof of lost data.
+    assert_eq!(data.severity, pontix_core::Severity::Warning);
+    assert!(data.message.contains("finds nothing that takes its place"));
 }
 
 #[test]

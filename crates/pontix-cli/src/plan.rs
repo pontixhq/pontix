@@ -5,7 +5,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pontix_core::{ModuleName, OdooVersion, Severity};
+use pontix_core::{Finding, ModuleName, OdooVersion, Severity};
 use pontix_index::{ScanOptions, framework, scan_with};
 use pontix_parsers::release_version;
 
@@ -202,17 +202,23 @@ pub(crate) fn plan(args: &PlanArgs, color: bool) -> Result<(String, Outcome), St
         ),
         Format::Json => output::json(&report, &selected, &in_deps, &notices, &roots),
     };
-    let failed = args.fail_on.is_some_and(|level| {
-        let worst = match level {
-            FailOn::Error => Severity::Error,
-            FailOn::Warning => Severity::Warning,
-        };
-        report
-            .findings
-            .iter()
-            .any(|finding| finding.severity <= worst)
-    });
+    let failed = args
+        .fail_on
+        .is_some_and(|level| fails(&report.findings, &selected, level));
     Ok((rendered, Outcome { failed }))
+}
+
+/// Whether a finding of the modules being checked is at least `level`.
+/// Core and dependency data never fail a run: those changes come with every
+/// upgrade, whatever the code does.
+fn fails(findings: &[Finding], selected: &[ModuleName], level: FailOn) -> bool {
+    let worst = match level {
+        FailOn::Error => Severity::Error,
+        FailOn::Warning => Severity::Warning,
+    };
+    findings
+        .iter()
+        .any(|finding| selected.contains(&finding.module) && finding.severity <= worst)
 }
 
 /// The modules `selected` need, through `depends`, themselves included.
