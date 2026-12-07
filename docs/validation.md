@@ -5,8 +5,29 @@ modules only. This page gives the method first, then the numbers, then
 every miss and every false alarm, so that anyone can check them and run
 them again.
 
-> Draft: the method is set; values marked `TODO` are filled in when the
-> first full run of this protocol is done.
+> First results: 7 rounds, 29 modules, Pontix `1d7186a` (7 December
+> 2026). Values still marked `TODO` belong to steps not done yet: the
+> second writer of keys and the corpus sample. Read
+> [Threats to validity](#threats-to-validity) before quoting a number: the
+> rounds below were also used to improve Pontix, so they flatter it.
+
+**Read this before quoting any number below.**
+
+- **These rounds trained Pontix.** Rounds 1 to 7 were run while Pontix was
+  built, and every miss that was a Pontix bug was fixed. That is why no
+  miss below is a bug, and why recall here is higher than it will be on
+  modules Pontix has never seen. The figures to quote will come from
+  rounds 8 and later, drawn at random and kept out of development until
+  their results are recorded.
+- **The keys come from the people who build Pontix.** A second writer has
+  not keyed any module yet; only a sample of findings was judged twice.
+- **The modules were chosen by hand**, not drawn, for rounds 1 to 7.
+- **29 modules is a small set.** The intervals next to each rate say how
+  much it could move; they are wide.
+- **OCA modules only, one upgrade step (18.0 to 19.0).** Client modules,
+  and other versions, may behave differently.
+- **Precision was judged by the builders**, checked by a second person on
+  40 of 180 findings only.
 
 ## Contents
 
@@ -78,13 +99,16 @@ Only public code is used: no client module is part of the dataset.
 
 | Item | Value |
 | --- | --- |
-| Odoo source | 18.0 at `TODO`, 19.0 at `TODO` |
-| OCA repositories | `TODO` (branch and commit per repository) |
-| Pontix | `TODO` (commit) |
-| Rounds | `TODO` |
-| Modules | `TODO` |
-| Keys (required, deprecated, struck) | `TODO` |
-| Replaced modules | `TODO`, with reasons |
+| Odoo source | 18.0 at `e297035c02d9`, 19.0 at `b558aea35c34` |
+| OCA repositories | branches `18.0` and `19.0` of the 20 repositories the rounds use; commits to be listed in `validation/modules.csv` |
+| Pontix | `1d7186a` |
+| Rounds | 7 |
+| Modules | 29 |
+| Keys | 148: 128 required, 20 for warnings (14 deprecated calls, 5 old migration folders, 1 behavior to review); 1 struck |
+| Replaced modules | 0 |
+
+Rounds 1 to 7 were chosen by hand, before the seeded draw described
+above was set; the draw applies from round 8.
 
 ## Writing the keys
 
@@ -179,46 +203,120 @@ Results are also given per PTX code and per kind of module.
 
 | Round | Module | Repository | Keys | Caught | Missed (bug) | Missed (not covered) | Right, not in keys | Wrong | Second writer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `TODO` | | | | | | | | | |
+| 1 | hr_timesheet_sheet | timesheet | 5 | 5 | 0 | 0 | 0 | 0 | planned |
+| 1 | account_check_deposit | account-financial-tools | 2 | 2 | 0 | 0 | 0 | 0 | no |
+| 1 | mrp_lot_number_propagation | manufacture | 9 | 9 | 0 | 0 | 0 | 0 | no |
+| 2 | pos_edit_order_line | pos | 4 | 3 | 0 | 1 | 0 | 0 | planned |
+| 2 | product_contract | contract | 8 | 6 | 0 | 2 | 1 | 0 | no |
+| 2 | pos_partner_birthdate | pos | 3 | 2 | 0 | 1 | 0 | 0 | no |
+| 3 | project_key | project | 4 | 4 | 0 | 0 | 0 | 0 | no |
+| 3 | crm_phonecall | crm | 6 | 6 | 0 | 0 | 1 | 0 | no |
+| 3 | stock_move_location | stock-logistics-warehouse | 8 | 8 | 0 | 0 | 0 | 0 | planned |
+| 4 | account_payment_order | bank-payment | 10 | 10 | 0 | 0 | 0 | 0 | no |
+| 4 | website_sale_product_minimal_price | e-commerce | 6 | 5 | 0 | 1 | 0 | 0 | planned |
+| 4 | quality_control_oca | manufacture | 7 | 7 | 0 | 0 | 0 | 0 | no |
+| 4 | crm_claim | crm | 3 | 3 | 0 | 0 | 0 | 0 | no |
+| 4 | product_set | product-attribute | 5 | 5 | 0 | 0 | 1 | 0 | no |
+| 5 | account_asset_management | account-financial-tools | 7 | 5 | 0 | 2 | 0 | 0 | no |
+| 5 | website_form_require_legal | website | 4 | 4 | 0 | 0 | 0 | 0 | planned |
+| 5 | mrp_multi_level | manufacture | 8 | 8 | 0 | 0 | 1 | 0 | no |
+| 5 | contract_line_successor | contract | 1 | 1 | 0 | 0 | 0 | 0 | no |
+| 5 | pos_product_display_default_code | pos | 4 | 3 | 0 | 1 | 0 | 0 | no |
+| 6 | account_banking_mandate | bank-payment | 5 | 5 | 0 | 0 | 0 | 0 | no |
+| 6 | report_csv | reporting-engine | 3 | 2 | 0 | 1 | 0 | 0 | no |
+| 6 | mis_builder_budget | mis-builder | 3 | 3 | 0 | 0 | 0 | 0 | planned |
+| 6 | crm_lead_to_task | crm | 1 | 1 | 0 | 0 | 0 | 0 | no |
+| 6 | stock_secondary_unit | stock-logistics-warehouse | 8 | 7 | 0 | 1 | 2 | 0 | no |
+| 7 | account_move_name_sequence | account-financial-tools | 5 | 5 | 0 | 0 | 1 | 0 | no |
+| 7 | account_payment_return | account-payment | 3 | 3 | 0 | 0 | 0 | 0 | no |
+| 7 | account_tax_balance | account-financial-reporting | 5 | 5 | 0 | 0 | 1 | 0 | planned |
+| 7 | purchase_sale_inter_company | multi-company | 8 | 7 | 0 | 1 | 0 | 0 | no |
+| 7 | crm_timesheet | timesheet | 3 | 2 | 0 | 1 | 5 | 0 | no |
 
 ### Totals
 
 | Metric | Value | 95% interval | Counts |
 | --- | --- | --- | --- |
-| Recall | `TODO` | `TODO` | `TODO` |
-| Recall, covered only | `TODO` | `TODO` | `TODO` |
-| Deprecation recall | `TODO` | `TODO` | `TODO` |
-| Precision, errors and warnings | `TODO` | `TODO` | `TODO` |
-| Precision, all | `TODO` | `TODO` | `TODO` |
-| Key agreement | `TODO` | `TODO` | `TODO` |
+| Recall | 90.6% | 84.3% to 94.6% | 116 of 128 required keys |
+| Recall, covered only | 100% | 96.8% to 100% | 116 of 116: all 12 misses are outside what Pontix covers |
+| Deprecation recall | 100% | 83.9% to 100% | 20 of 20 keys for warnings |
+| Precision, errors and warnings | 100% | 97.9% to 100% | 180 of 180 findings right |
+| Precision, all | 100% | 98.4% to 100% | 237 of 237 findings right (57 info) |
+| Key agreement | `TODO` | | second writer not done yet |
+
+Of the 180 errors and warnings, 25 are right but not required (deprecated
+calls, old migration folders, behavior to review), and 13 are right but
+were in no key: the keys missed them (see [Results per module](#per-module)).
+
+A second person judged a random sample of 40 of the 180 findings (seed
+20261207, at least one per PTX code) without seeing the first judgments:
+38 of 40 agreed at first (95%, 83.5% to 98.6%). The two differences came
+from comparing line numbers with the 19.0 port, where code moves; checked
+against the change itself, both findings were right, and both judges
+agreed on 40 of 40.
 
 ### Per PTX code
 
-| Code | Keys | Caught | Findings | Wrong |
-| --- | --- | --- | --- | --- |
-| `TODO` | | | | |
+| Code | Findings (errors and warnings) | Wrong |
+| --- | --- | --- |
+| PTX-M002 | 29 | 0 |
+| PTX-F202 | 27 | 0 |
+| PTX-F201 | 25 | 0 |
+| PTX-A102 | 18 | 0 |
+| PTX-R601 | 12 | 0 |
+| PTX-T802 | 10 | 0 |
+| PTX-M104 | 8 | 0 |
+| PTX-A101 | 8 | 0 |
+| PTX-X301 | 8 | 0 |
+| PTX-M102 | 7 | 0 |
+| PTX-M003 | 6 | 0 |
+| PTX-M101 | 4 | 0 |
+| PTX-J101 | 4 | 0 |
+| PTX-M001 | 3 | 0 |
+| PTX-J202, PTX-P401, PTX-P402 | 2 each | 0 |
+| PTX-A103, PTX-A104, PTX-J301, PTX-M007, PTX-P403 | 1 each | 0 |
+
+Keys per code are not counted yet: the keys were written per change, and
+some name no single code.
 
 ## False negatives
 
 Every key Pontix missed, with its cause and whether a fix is planned.
 
+Every miss of the current build is outside what Pontix covers. Misses
+that were Pontix bugs when a round was run were fixed since, which is why
+this table shows none (see [Threats to validity](#threats-to-validity)).
+
 | Module | Key | Cause | Kind | Status |
 | --- | --- | --- | --- | --- |
-| `TODO` | | | bug / not covered | |
+| pos_edit_order_line | POS model methods renamed in JavaScript (`get_order` to `getOrder`, and others) | Logic of JavaScript is not read | not covered | not planned |
+| product_contract | `this.action` no longer inherited by the field component | Logic of JavaScript is not read | not covered | not planned |
+| product_contract | Many2one values became objects in the web client | Logic of JavaScript is not read | not covered | not planned |
+| pos_partner_birthdate | `birthdate_date` is a Luxon date in the 19.0 point of sale | Logic of JavaScript is not read | not covered | not planned |
+| website_sale_product_minimal_price | `website.pricelist_id` gone | Records returned by a method of another model are not typed | not covered | recorded |
+| account_asset_management | `account.account.deprecated` gone, used in `domain=` of fields | Domains given to Python field definitions are not read | not covered | candidate |
+| account_asset_management | `odoo.fields.date` gone (it came from `from datetime import date`) | Names a framework module imports are not followed | not covered | candidate |
+| pos_product_display_default_code | Test tours import `@point_of_sale/../tests/...`, moved | JavaScript tests are not read | not covered | candidate |
+| report_csv | Demo report reached through `_get_report_from_name` | Only `env.ref` reaches records in tests | not covered | candidate |
+| stock_secondary_unit | Decimal precision `Product Unit of Measure` renamed `Product Unit` | Decimal precision names are not checked | not covered | candidate |
+| purchase_sale_inter_company | Context key `disable_cancel_warning` no longer read by sale | Behavior, not visible statically | not covered | not planned |
+| crm_timesheet | `groups_id` on `cls.user`, set by a test class of another module | Attributes set by classes of other modules are not typed | not covered | recorded |
 
 ## False positives
 
 Every finding judged wrong, with its cause.
 
-| Module | Finding | Cause | Status |
-| --- | --- | --- | --- |
-| `TODO` | | | |
+No finding was judged wrong. Six findings of `crm_timesheet` (models,
+fields and methods of `project_timesheet_time_control`) are right for the
+module as written but follow from one renamed dependency: they go away
+once `depends` names `hr_timesheet_time_control`, which `PTX-M001`
+suggests.
 
 ## Struck keys
 
 | Module | Key | Why struck |
 | --- | --- | --- |
-| `TODO` | | |
+| crm_timesheet | Override of `_compute_partner_id` dropped in the port | The core method is the same in 18.0 and 19.0: OCA dropped it by choice. |
 
 ## Across many modules
 
@@ -235,21 +333,24 @@ once, it also runs on whole OCA repositories, without keys:
 
 | | Value |
 | --- | --- |
-| Repositories | `TODO` |
-| Modules checked | `TODO` |
-| Findings (errors, warnings, info) | `TODO` |
+| Repositories | 10 OCA repositories, branch 18.0, without `--deps-to` |
+| Modules checked | 813 |
+| Findings (errors, warnings, info) | 1391, 946, 928, plus core data |
 | Sample judged | `TODO` |
-| Wrong in the sample | `TODO` (95% interval `TODO`) |
-| Crashes or timeouts | `TODO` |
+| Wrong in the sample | `TODO` |
+| Crashes or timeouts | 0 |
 
 ## Runtime and memory
 
 | Run | Modules | Wall time | Peak memory |
 | --- | --- | --- | --- |
-| One small module | 1 | `TODO` | `TODO` |
-| One round | `TODO` | `TODO` | `TODO` |
-| One OCA repository | `TODO` | `TODO` | `TODO` |
-| All OCA repositories | `TODO` | `TODO` | `TODO` |
+| One small module (crm_lead_to_task, with crm in both versions) | 1 | 2.37 s | 351 MiB |
+| One round (round 7, with 7 repositories in both versions) | 5 | 2.90 s | 394 MiB |
+| One OCA repository (sale-workflow) | 181 | 4.18 s | 455 MiB |
+| All OCA repositories of the corpus | 813 | 9.63 s | 600 MiB |
+
+Every run reads the Odoo 18.0 and 19.0 sources in full, which is most of
+the time of a small run.
 
 Protocol: a release build; one run to warm the file cache, then five runs,
 of which the median wall time and the highest peak memory are shown.
@@ -258,10 +359,10 @@ working set on Windows.
 
 | Machine | Value |
 | --- | --- |
-| CPU | `TODO` |
-| Memory | `TODO` |
-| Disk | `TODO` |
-| Operating system | `TODO` |
+| CPU | 2 virtual cores, Intel Xeon at 2.10 GHz |
+| Memory | 7 GiB |
+| Disk | cloud virtual disk |
+| Operating system | Linux 6.18 |
 
 ## Reproduce
 
@@ -281,7 +382,16 @@ each round and count the results.
 ## Threats to validity
 
 - **Who writes the keys.** Mostly the builders of Pontix; measured with
-  the second writer and the agreement rate, not removed.
+  the second writer and the agreement rate, not removed. The keys of
+  rounds 1 to 7 missed 13 required or useful changes that Pontix found:
+  keys written by people are incomplete too.
+- **The rounds trained Pontix.** Rounds 1 to 7 were run during
+  development, and each miss that was a Pontix bug was fixed. Their
+  recall is therefore higher than on modules Pontix has never seen.
+  Rounds from 8 on, drawn at random and kept out of development until
+  their result is recorded, give the figure to quote.
+- **Chosen modules.** Rounds 1 to 7 were picked by hand; the seeded draw
+  starts with round 8.
 - **OCA modules are not client modules.** Client code may use patterns
   OCA code avoids, and the reverse.
 - **OCA's port is taken as the reference.** A port can miss a required
@@ -300,4 +410,4 @@ each round and count the results.
 
 | Date | Pontix commit | Modules | Recall | Precision (errors and warnings) | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `TODO` | | | | | |
+| 2026-12-07 | `1d7186a` | 29 | 90.6% (116 of 128) | 100% (180 of 180) | First run of this protocol; rounds 1 to 7, also used during development. |
