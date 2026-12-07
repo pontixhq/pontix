@@ -341,6 +341,7 @@ mod tests {
             code_refs: Vec::new(),
             test_refs: Vec::new(),
             data: Vec::new(),
+            addon_imports: Vec::new(),
         }
     }
 

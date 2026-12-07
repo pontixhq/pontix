@@ -235,6 +235,28 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             import.clone(),
             format!("Import {import} points to nothing: the module fails to load."),
         ),
+        Problem::ImportGone {
+            import,
+            addon,
+            path,
+            addon_gone,
+            in_tests,
+        } => Classified {
+            severity: in_tests.then_some(Severity::Warning),
+            ..plain(
+                PtxCode::M007,
+                import.clone(),
+                if *addon_gone {
+                    format!(
+                        "Import of {import} points to nothing in {target}: addon {addon} is not there."
+                    )
+                } else {
+                    format!(
+                        "Import of {import} points to nothing in {target}: addon {addon} no longer has {path}."
+                    )
+                },
+            )
+        },
         Problem::ModelGone {
             model,
             how,

@@ -42,6 +42,26 @@ pub struct Module {
     /// The XML files of `data`, then `demo`, in load order, with what each
     /// declares.
     pub data: Vec<(PathBuf, DataFile)>,
+    /// Imports of other addons' Python code, in the files and then in the
+    /// tests, when its code is read.
+    pub addon_imports: Vec<AddonImport>,
+}
+
+/// An absolute import of another addon's Python code, such as
+/// `from odoo.addons.sale.models import sale_order`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddonImport {
+    /// The addon imported from.
+    pub addon: ModuleName,
+    /// The dotted path inside it, `["models"]` above; empty for the addon
+    /// itself. Names after `import` in a `from` import are not part of it.
+    pub path: Vec<String>,
+    /// Whether a test file has it.
+    pub in_tests: bool,
+    /// The statement, exactly as written.
+    pub statement: String,
+    /// Where the statement is.
+    pub location: pontix_core::Location,
 }
 
 /// Every module found in a set of addons paths.
@@ -151,9 +171,10 @@ pub fn scan_with(
         })
         .collect();
     for (module, tests) in addons.modules.iter_mut().zip(tests) {
-        if let Some((test_refs, test_records)) = tests {
+        if let Some((test_refs, test_records, test_imports)) = tests {
             module.test_refs = test_refs;
             module.xmlid_refs.extend(test_records);
+            module.addon_imports.extend(test_imports);
         }
     }
     // Bases may live in any module, so candidates are decided last.
@@ -251,6 +272,7 @@ fn scan_module(
         // Filled in once every module is found.
         test_refs: Vec::new(),
         data,
+        addon_imports: loaded.addon_imports,
     });
 }
 
@@ -697,6 +719,49 @@ mod tests {
 
     fn lines(lines: &[&str]) -> String {
         lines.join("\n")
+    }
+
+    #[test]
+    fn imports_of_other_addons_are_kept_with_their_path() {
+        let tree = Tree::new();
+        tree.module("m", "from . import models\n")
+            .write(
+                "m/models.py",
+                lines(&[
+                    "from odoo.addons.sale.models import sale_order",
+                    "import odoo.addons.stock.models.stock_move",
+                    "from odoo.addons import mail, m",
+                    "from odoo.addons.m import models",
+                    "from odoo import models",
+                ]),
+            )
+            .write("m/tests/__init__.py", "from . import test_m\n")
+            .write(
+                "m/tests/test_m.py",
+                "from odoo.addons.base_exception.tests.common import Common\n",
+            );
+        let addons = tree.scan(OdooVersion::V19);
+        let imports: Vec<(&str, String, bool, u32)> = addons.modules[0]
+            .addon_imports
+            .iter()
+            .map(|found| {
+                (
+                    found.addon.as_str(),
+                    found.path.join("."),
+                    found.in_tests,
+                    found.location.line.get(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            imports,
+            [
+                ("sale", "models".to_string(), false, 1),
+                ("stock", "models.stock_move".to_string(), false, 2),
+                ("mail", String::new(), false, 3),
+                ("base_exception", "tests.common".to_string(), true, 1),
+            ]
+        );
     }
 
     #[test]

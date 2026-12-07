@@ -331,7 +331,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-M004 | error | A class with an `_inherit` list and no `_name` gets another model name in 19.0. |
 | PTX-M005 | error | The manifest is not one literal expression: Odoo ignores the module. |
 | PTX-M006 | error | The module only has `__openerp__.py`, which 19.0 no longer reads. |
-| PTX-M007 | error | An import inside the module points to nothing: the module fails to load. |
+| PTX-M007 | error | An import points to nothing: the module fails to load. Either an import inside the module, broken already, or an import of another addon's Python code (`odoo.addons.<addon>...`) whose addon or file the target no longer has; a warning when only tests import it. |
 | PTX-M101 | error | A model the module uses is gone. |
 | PTX-M102 | error | A model the module uses is probably merged or renamed (with a suggestion). |
 | PTX-M103 | error | A model the module defines now also exists in core. |

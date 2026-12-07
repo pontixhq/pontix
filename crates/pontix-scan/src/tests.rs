@@ -5,7 +5,7 @@ use pontix_core::{
     ApiDecorator, CodeRef, CodeRoot, CodeUse, FieldAttrs, FieldDef, FieldPaths, FieldType, Inherit,
     Manifest, MethodDef, ModelBase, ModelDef, OdooVersion, RefKind, Severity, Storage, Written,
 };
-use pontix_index::Module;
+use pontix_index::{AddonImport, Module};
 
 use super::*;
 
@@ -110,6 +110,7 @@ fn module(name: &str, depends: &[&str], version: Option<&str>, models: Vec<Model
         code_refs: Vec::new(),
         test_refs: Vec::new(),
         data: Vec::new(),
+        addon_imports: Vec::new(),
     }
 }
 
@@ -500,6 +501,114 @@ fn a_class_that_names_another_model_in_the_target_is_reported() {
             from: name("sale.order"),
             to: name("sale.order.custom"),
         }]
+    );
+}
+
+#[test]
+fn imports_of_other_addons_that_find_nothing_in_the_target_are_reported() {
+    let dirs = tempfile::tempdir().expect("a temporary directory");
+    let root = dirs.path();
+    for dir in [
+        "18/sale/models",
+        "18/sale/tests",
+        "18/sale_legacy/tests",
+        "19/sale/models",
+        "19/sale/tests",
+    ] {
+        std::fs::create_dir_all(root.join(dir)).expect("a directory");
+    }
+    for file in [
+        "18/sale/models/sale_order.py",
+        "18/sale/tests/common.py",
+        "19/sale/tests/common.py",
+    ] {
+        std::fs::write(root.join(file), "").expect("a file");
+    }
+    let place = |addons: &mut Addons, version: &str| {
+        for module in &mut addons.modules {
+            module.path = root.join(version).join(module.name.as_str());
+        }
+    };
+    let import = |addon: &str, path: &[&str], in_tests: bool, line: u32| AddonImport {
+        addon: ModuleName::new(addon),
+        path: path.iter().map(|part| part.to_string()).collect(),
+        in_tests,
+        statement: String::new(),
+        location: at("custom_sale/models.py", line),
+    };
+    let mut source = source();
+    let mut target = target();
+    place(&mut source, "18");
+    place(&mut target, "19");
+    for addons in [&mut source, &mut target] {
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.addon_imports = vec![
+            // A file gone from an addon still there.
+            import("sale", &["models", "sale_order"], false, 1),
+            // Still there.
+            import("sale", &["tests", "common"], true, 2),
+            import("sale", &[], false, 3),
+            // The whole addon gone, from tests.
+            import("sale_legacy", &["tests"], true, 4),
+            // Broken before too: not the upgrade's doing.
+            import("nowhere", &[], false, 5),
+        ];
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
+    let found: Vec<(u32, Problem)> = scan
+        .issues
+        .iter()
+        .filter(|issue| matches!(issue.problem, Problem::ImportGone { .. }))
+        .map(|issue| (issue.at.line.get(), issue.problem.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                1,
+                Problem::ImportGone {
+                    import: "odoo.addons.sale.models.sale_order".to_string(),
+                    addon: ModuleName::new("sale"),
+                    path: "models.sale_order".to_string(),
+                    addon_gone: false,
+                    in_tests: false,
+                }
+            ),
+            (
+                4,
+                Problem::ImportGone {
+                    import: "odoo.addons.sale_legacy.tests".to_string(),
+                    addon: ModuleName::new("sale_legacy"),
+                    path: "tests".to_string(),
+                    addon_gone: true,
+                    in_tests: true,
+                }
+            ),
+        ]
+    );
+    let report = report(&scan);
+    let severities: Vec<(&str, pontix_core::Severity)> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code == pontix_core::PtxCode::M007)
+        .map(|finding| (finding.subject.as_str(), finding.severity))
+        .collect();
+    assert_eq!(
+        severities,
+        [
+            (
+                "odoo.addons.sale.models.sale_order",
+                pontix_core::Severity::Error
+            ),
+            (
+                "odoo.addons.sale_legacy.tests",
+                pontix_core::Severity::Warning
+            ),
+        ]
     );
 }
 

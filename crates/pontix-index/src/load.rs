@@ -9,6 +9,7 @@ use pontix_core::{
 use pontix_parsers::{Bases, Candidate, Import, ParseOptions, parse_python_in};
 
 use crate::files::Root;
+use crate::scan::AddonImport;
 
 /// The Python side of one module, in the order Odoo loads it.
 #[derive(Debug, Default)]
@@ -23,6 +24,8 @@ pub(crate) struct Loaded {
     /// Fields and models used outside model classes in those files.
     pub(crate) code_refs: Vec<CodeRef>,
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// Imports of other addons, when code is read.
+    pub(crate) addon_imports: Vec<AddonImport>,
 }
 
 /// A class found in a module: a model, or a candidate whose bases are
@@ -80,7 +83,7 @@ pub(crate) fn load_tests(
     module_dir: &Path,
     module: &ModuleName,
     bases: Bases<'_>,
-) -> (Vec<CodeRef>, Vec<XmlRef>) {
+) -> (Vec<CodeRef>, Vec<XmlRef>, Vec<AddonImport>) {
     let tests = module_dir.join("tests");
     let mut loader = Loader {
         root,
@@ -117,7 +120,7 @@ pub(crate) fn load_tests(
             ..reference
         })
         .collect();
-    (refs, records)
+    (refs, records, loader.out.addon_imports)
 }
 
 /// What one dotted name refers to.
@@ -251,6 +254,9 @@ impl Loader<'_> {
     }
 
     fn import(&mut self, current: &Path, import: &Import) {
+        if self.read_code {
+            self.addon_import(import);
+        }
         let Some((base, segments)) = self.base(current, import) else {
             return;
         };
@@ -280,6 +286,37 @@ impl Loader<'_> {
         }
         if missing {
             self.unresolved(import);
+        }
+    }
+
+    /// Keeps an absolute import of another addon: `odoo.addons.<addon>...`,
+    /// or each addon of `from odoo.addons import <addon>`.
+    fn addon_import(&mut self, import: &Import) {
+        let Some(module) = import.module.as_deref().filter(|_| import.level == 0) else {
+            return;
+        };
+        let segments: Vec<&str> = module.split('.').collect();
+        let found: Vec<(&str, &[&str])> = match segments.as_slice() {
+            ["odoo", "addons"] => import
+                .names
+                .iter()
+                .filter(|name| name.as_str() != "*")
+                .map(|name| (name.as_str(), &[][..]))
+                .collect(),
+            ["odoo", "addons", addon, rest @ ..] => vec![(*addon, rest)],
+            _ => Vec::new(),
+        };
+        for (addon, path) in found {
+            if addon == self.module {
+                continue;
+            }
+            self.out.addon_imports.push(AddonImport {
+                addon: ModuleName::new(addon),
+                path: path.iter().map(|part| part.to_string()).collect(),
+                in_tests: self.within.is_some(),
+                statement: import.statement.clone(),
+                location: import.location.clone(),
+            });
         }
     }
 

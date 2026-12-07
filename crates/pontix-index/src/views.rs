@@ -520,6 +520,7 @@ mod tests {
             code_refs: Vec::new(),
             test_refs: Vec::new(),
             data: vec![(file, parsed.data)],
+            addon_imports: Vec::new(),
         }
     }
 

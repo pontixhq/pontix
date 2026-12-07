@@ -347,6 +347,20 @@ pub enum Problem {
         /// The import as written.
         import: String,
     },
+    /// An import of another addon's Python code that worked in the source
+    /// version finds nothing in the target.
+    ImportGone {
+        /// The dotted module imported, such as `odoo.addons.sale.models`.
+        import: String,
+        /// The addon imported from.
+        addon: ModuleName,
+        /// The dotted path inside it, empty for the addon itself.
+        path: String,
+        /// Whether the whole addon is missing from the target.
+        addon_gone: bool,
+        /// Whether a test file has it.
+        in_tests: bool,
+    },
     /// Core drops a column or table that held data: a field removed or no
     /// longer stored, or a model removed. Applies to every database where the
     /// core module is installed.

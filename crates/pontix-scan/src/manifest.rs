@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use std::path::Path;
 
 use pontix_core::{DiagnosticKind, Location, ModuleName, OdooVersion};
-use pontix_index::Addons;
+use pontix_index::{AddonImport, Addons};
 
 use crate::{Evidence, Issue, Problem, Since};
 
@@ -20,6 +20,9 @@ const MANIFEST_RULE: &str = "odoo/modules/module.py, MANIFEST_NAMES";
 /// Odoo runs a module's migration scripts only for versions above the one
 /// installed, up to the one being installed.
 const MIGRATION_RULE: &str = "odoo/modules/migration.py, MigrationManager";
+
+/// An import that finds nothing raises when the file runs.
+const IMPORT_RULE: &str = "Python import system: ImportError";
 
 /// Odoo reads a manifest with `ast.literal_eval`.
 const LITERAL_RULE: &str = "odoo/modules/module.py, load_manifest (ast.literal_eval)";
@@ -65,6 +68,32 @@ pub(crate) fn check(source: &Addons, target: &Addons, upgrading: &[ModuleName]) 
             issues.push(issue(&module.name, &at, problem, VERSION_RULE));
         }
     }
+    for module in &source.modules {
+        if !upgrading.contains(&module.name) {
+            continue;
+        }
+        for import in &module.addon_imports {
+            if resolves(source, import) != Some(true) {
+                continue;
+            }
+            let after = resolves(target, import);
+            if after == Some(true) {
+                continue;
+            }
+            let dotted = std::iter::once(format!("odoo.addons.{}", import.addon))
+                .chain(import.path.iter().cloned())
+                .collect::<Vec<_>>()
+                .join(".");
+            let problem = Problem::ImportGone {
+                import: dotted,
+                addon: import.addon.clone(),
+                path: import.path.join("."),
+                addon_gone: after.is_none(),
+                in_tests: import.in_tests,
+            };
+            issues.push(issue(&module.name, &import.location, problem, IMPORT_RULE));
+        }
+    }
     for diagnostic in &source.diagnostics {
         let problem = match diagnostic.kind {
             DiagnosticKind::UnrecognizedManifest => Problem::ManifestUnreadable,
@@ -85,7 +114,7 @@ pub(crate) fn check(source: &Addons, target: &Addons, upgrading: &[ModuleName]) 
         };
         let rule = match problem {
             Problem::ManifestUnreadable => LITERAL_RULE,
-            _ => "Python import system: ImportError",
+            _ => IMPORT_RULE,
         };
         // Broken in the source version as much as in the target one.
         let mut found = issue(module, &diagnostic.location, problem, rule);
@@ -93,6 +122,26 @@ pub(crate) fn check(source: &Addons, target: &Addons, upgrading: &[ModuleName]) 
         issues.push(found);
     }
     issues
+}
+
+/// Whether `import` finds its path in `addons`, the way Python's path finder
+/// walks packages and modules; `None` when the addon is not there.
+fn resolves(addons: &Addons, import: &AddonImport) -> Option<bool> {
+    let module = addons
+        .modules
+        .iter()
+        .find(|found| found.name == import.addon)?;
+    let mut dir = module.path.clone();
+    for (index, part) in import.path.iter().enumerate() {
+        let package = dir.join(part);
+        if package.is_dir() {
+            dir = package;
+        } else {
+            // A `.py` file holds no further module.
+            return Some(index + 1 == import.path.len() && package.with_extension("py").is_file());
+        }
+    }
+    Some(true)
 }
 
 /// Folders under `migrations/` whose version is not of the target series.
