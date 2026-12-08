@@ -327,7 +327,12 @@ fn scan_module(
             })
             .collect(),
     );
-    let data = data_files(root, dir, &manifest, &mut addons.diagnostics);
+    let mut data = data_files(root, dir, &manifest, &mut addons.diagnostics);
+    for record in data.iter_mut().flat_map(|(_, file)| &mut file.records) {
+        if let Some(arch) = record.view.as_mut().and_then(|view| view.arch.as_mut()) {
+            crate::views::qualify_references(arch, name.as_str());
+        }
+    }
     addons.modules.push(Module {
         name,
         path: dir.to_path_buf(),
@@ -455,6 +460,34 @@ mod tests {
 
     fn kinds(addons: &Addons) -> Vec<DiagnosticKind> {
         addons.diagnostics.iter().map(|d| d.kind).collect()
+    }
+
+    #[test]
+    fn record_references_in_views_are_qualified_with_the_module() {
+        let tree = Tree::new();
+        tree.write(
+            "stock_custom/__manifest__.py",
+            "{'name': 'Test', 'data': ['views/v.xml']}",
+        )
+        .write("stock_custom/__init__.py", "")
+        .write(
+            "stock_custom/views/v.xml",
+            "<odoo><record id='v' model='ir.ui.view'><field name='model'>stock.picking</field>\
+             <field name='arch' type='xml'><form><button name='%(act_return)d' type='action'/>\
+             <button name='%(stock.act)d' type='action'/></form></field></record></odoo>",
+        );
+        let addons = tree.scan(OdooVersion::V18);
+        let arch = addons.modules[0].data[0].1.records[0]
+            .view
+            .as_ref()
+            .and_then(|view| view.arch.as_ref())
+            .expect("an architecture");
+        let names: Vec<_> = arch
+            .children
+            .iter()
+            .map(|button| button.attribute("name").unwrap_or_default())
+            .collect();
+        assert_eq!(names, ["%(stock_custom.act_return)d", "%(stock.act)d"]);
     }
 
     #[test]

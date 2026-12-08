@@ -233,6 +233,17 @@ fn tokenize(text: &str) -> Result<Vec<Token>, XPathError> {
             '.' if !next.is_some_and(|c| c.is_ascii_digit()) => (Token::Dot, 1),
             '*' => (Token::Star, 1),
             '|' => (Token::Pipe, 1),
+            // Odoo writes the id of record `xmlid` for `%(xmlid)d` before
+            // lxml reads the XPath; the attribute it is compared with gets
+            // the same id, so the reference itself stands for it.
+            '%' if next == Some('(') => {
+                let end = chars[at..]
+                    .windows(2)
+                    .position(|pair| pair == [')', 'd'])
+                    .ok_or_else(|| XPathError::Invalid("an unclosed %(...)d".to_string()))?;
+                let literal: String = chars[at..at + end + 2].iter().collect();
+                (Token::Literal(literal), end + 2)
+            }
             '\'' | '"' => {
                 let end = chars[at + 1..]
                     .iter()
@@ -1019,6 +1030,35 @@ mod tests {
             .unwrap_or_else(|error| panic!("{expr}: {error:?}"))
             .select(&form())
             .unwrap_or_else(|error| panic!("{expr}: {error:?}"))
+    }
+
+    #[test]
+    fn record_references_written_bare_compare_as_the_reference() {
+        let arch = el(
+            "form",
+            &[],
+            vec![el(
+                "setting",
+                &[],
+                vec![el("button", &[("name", "%(base.act)d")], vec![])],
+            )],
+        );
+        let select = |expr: &str| {
+            XPath::parse(expr)
+                .unwrap_or_else(|error| panic!("{expr}: {error:?}"))
+                .select(&arch)
+                .unwrap_or_else(|error| panic!("{expr}: {error:?}"))
+        };
+        assert_eq!(
+            select("//button[@name=%(base.act)d]//ancestor::setting"),
+            [vec![0]]
+        );
+        assert_eq!(select("//button[@name='%(base.act)d']"), [vec![0, 0]]);
+        assert_eq!(
+            select("//button[@name=%(base.other)d]"),
+            Vec::<Vec<usize>>::new()
+        );
+        assert!(XPath::parse("//button[@name=%(base.act]").is_err());
     }
 
     #[test]

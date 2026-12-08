@@ -54,6 +54,49 @@ pub fn view_schemas(installation: &Installation<'_>) -> BTreeMap<&'static str, V
         .collect()
 }
 
+/// Writes each `%(xmlid)d` in the attributes of `arch` with its module, as
+/// Odoo resolves it to the same record id from the view of `module`: a
+/// spec's `//button[@name='%(sale.action)d']` then finds the parent's
+/// `name="%(action)d"`.
+pub(crate) fn qualify_references(arch: &mut Element, module: &str) {
+    for (_, value) in &mut arch.attributes {
+        if let Some(qualified) = qualify(value, module) {
+            *value = qualified;
+        }
+    }
+    for child in &mut arch.children {
+        qualify_references(child, module);
+    }
+}
+
+/// `value` with each unqualified `%(xmlid)d` qualified; `None` when there
+/// is none.
+fn qualify(value: &str, module: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = value;
+    let mut changed = false;
+    while let Some(start) = rest.find("%(") {
+        let (before, from) = rest.split_at(start + 2);
+        out.push_str(before);
+        let Some(end) = from.find(")d") else {
+            rest = from;
+            break;
+        };
+        let xmlid = &from[..end];
+        let plain =
+            !xmlid.is_empty() && xmlid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if plain {
+            out.push_str(module);
+            out.push('.');
+            changed = true;
+        }
+        out.push_str(xmlid);
+        rest = &from[end..];
+    }
+    out.push_str(rest);
+    changed.then_some(out)
+}
+
 /// Odoo's default view priority.
 const DEFAULT_PRIORITY: i64 = 16;
 
@@ -536,6 +579,20 @@ fn at_mut<'e>(element: &'e mut Element, path: &[usize]) -> Option<&'e mut Elemen
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn references_are_qualified_with_the_view_module() {
+        let q = |value: &str| super::qualify(value, "stock");
+        assert_eq!(q("%(act_return)d").as_deref(), Some("%(stock.act_return)d"));
+        assert_eq!(
+            q("//button[@name='%(act_return)d' or @name='%(sale.act)d']").as_deref(),
+            Some("//button[@name='%(stock.act_return)d' or @name='%(sale.act)d']")
+        );
+        assert_eq!(q("%(sale.act)d"), None);
+        assert_eq!(q("50%(off"), None);
+        assert_eq!(q("{'x': '%(a b)d'}"), None);
+        assert_eq!(q("plain"), None);
+    }
+
     use std::path::PathBuf;
 
     use pontix_core::{Manifest, OdooVersion};
