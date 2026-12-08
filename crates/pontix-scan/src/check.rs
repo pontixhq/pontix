@@ -1319,15 +1319,39 @@ impl Checker<'_, '_, '_, '_> {
     fn overridden(&mut self, model: &ModelName, method: &MethodDef) {
         let (source, target) = (&self.versions.source, &self.versions.target);
         let (from, to) = self.scope;
+        // A model of the module's own overrides what the core models it
+        // inherits have.
+        let own_model = !source.core.contains_key(model);
+        let model = if !own_model {
+            model
+        } else {
+            let Some(parent) = source.models.get(model).and_then(|view| {
+                view.parents.iter().find(|parent| {
+                    find_method_in(&source.core, parent, &method.name, from).is_some()
+                })
+            }) else {
+                return;
+            };
+            parent
+        };
         let Some((before, first_before)) = find_method_in(&source.core, model, &method.name, from)
         else {
             return;
         };
+        // What every model inherits, such as `create` from a mixin or
+        // `get_view` from `base`, changes in each version: only what breaks
+        // the override is said for it, not that its logic changed.
+        let generic = own_model
+            || find_method_through(&source.core, model, &method.name, from, false).is_none();
         if !target.core.contains_key(model) || !target.defines(model, to) {
             return;
         }
         let Some((after, first_after)) = find_method_in(&target.core, model, &method.name, to)
         else {
+            // `super()` reaches `BaseModel`'s.
+            if target.framework.base_model(&method.name).is_some() {
+                return;
+            }
             self.push(
                 &method.location,
                 Problem::OverriddenMethodGone {
@@ -1376,10 +1400,10 @@ impl Checker<'_, '_, '_, '_> {
                 })
                 .cloned()
                 .collect::<Vec<_>>();
-            if body_changed
-                && passed_gone.is_empty()
-                && called_missing.is_empty()
-                && only_renamed(&first_before.params, &first_after.params)
+            let breaks = !passed_gone.is_empty() || !called_missing.is_empty();
+            if !breaks
+                && (generic
+                    || body_changed && only_renamed(&first_before.params, &first_after.params))
             {
                 renamed_params = Some((first_before.params.clone(), first_after.params.clone()));
             } else {
@@ -1398,7 +1422,7 @@ impl Checker<'_, '_, '_, '_> {
                 );
             }
         }
-        if body_changed {
+        if body_changed && !generic {
             // Point at the definition that changed, not at the first one of
             // the chain, which may be the same in both versions.
             let changed = after
@@ -1482,9 +1506,24 @@ pub(super) fn find_method_in<'v, 'a>(
     method: &str,
     scope: Scope<'_>,
 ) -> Option<(&'v MethodView<'a>, &'a MethodDef)> {
+    find_method_through(models, model, method, scope, true)
+}
+
+/// [`find_method_in`], looking in `base` too only when `base` is true.
+fn find_method_through<'v, 'a>(
+    models: &'v BTreeMap<ModelName, ModelView<'a>>,
+    model: &ModelName,
+    method: &str,
+    scope: Scope<'_>,
+    base: bool,
+) -> Option<(&'v MethodView<'a>, &'a MethodDef)> {
     let mut seen = BTreeSet::new();
     let mut pending = vec![model.clone()];
-    while let Some(name) = pending.pop() {
+    while let Some(name) = if base {
+        next_model(&mut pending, &seen)
+    } else {
+        pending.pop()
+    } {
         if !seen.insert(name.clone()) {
             continue;
         }
@@ -1501,6 +1540,15 @@ pub(super) fn find_method_in<'v, 'a>(
     None
 }
 
+/// The next model to look in, `base` last: Odoo makes every other model
+/// inherit it, after the parents it names.
+fn next_model(pending: &mut Vec<ModelName>, seen: &BTreeSet<ModelName>) -> Option<ModelName> {
+    pending.pop().or_else(|| {
+        let base = ModelName::new("base");
+        (!seen.contains(&base)).then_some(base)
+    })
+}
+
 /// Every definition in scope of `method` on `model` and the models it
 /// inherits: what a call on its records may run.
 pub(super) fn method_defs<'a>(
@@ -1512,7 +1560,7 @@ pub(super) fn method_defs<'a>(
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     let mut pending = vec![model.clone()];
-    while let Some(name) = pending.pop() {
+    while let Some(name) = next_model(&mut pending, &seen) {
         if !seen.insert(name.clone()) {
             continue;
         }

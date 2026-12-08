@@ -77,7 +77,7 @@ impl Checker<'_, '_, '_, '_> {
         let versions = self.versions;
         // The module's own files are the same in both versions.
         for (_, file) in versions.source.assets.module_js(module) {
-            for import in &file.imports {
+            for import in file.imports.iter().chain(&file.reexports) {
                 self.js_import(&import.source, &import.imported, &import.location, false);
             }
             for patch in &file.patches {
@@ -91,7 +91,7 @@ impl Checker<'_, '_, '_, '_> {
         // Only what the tests import: they run in the browser, but not for
         // users.
         for (_, file) in versions.source.assets.module_test_js(module) {
-            for import in &file.imports {
+            for import in file.imports.iter().chain(&file.reexports) {
                 self.js_import(&import.source, &import.imported, &import.location, true);
             }
         }

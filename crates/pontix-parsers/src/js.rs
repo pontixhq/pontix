@@ -60,6 +60,36 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
         })
         .collect();
 
+    let reexports: Vec<JsImport> = record
+        .indirect_export_entries
+        .iter()
+        .filter(|entry| !entry.is_type)
+        .filter_map(|entry| {
+            let request = entry.module_request.as_ref()?;
+            Some(JsImport {
+                source: request.name.to_string(),
+                imported: match &entry.import_name {
+                    ExportImportName::Name(name) => Imported::Name(name.name.to_string()),
+                    _ => Imported::Namespace,
+                },
+                local: match &entry.export_name {
+                    ExportExportName::Name(name) => name.name.to_string(),
+                    _ => "default".to_string(),
+                },
+                location: at(entry.span),
+            })
+        })
+        .chain(record.star_export_entries.iter().filter_map(|entry| {
+            let request = entry.module_request.as_ref()?;
+            Some(JsImport {
+                source: request.name.to_string(),
+                imported: Imported::Namespace,
+                local: "*".to_string(),
+                location: at(entry.span),
+            })
+        }))
+        .collect();
+
     let mut exports = JsExports::default();
     for entry in record
         .local_export_entries
@@ -125,6 +155,7 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
     JsFile {
         imports,
         exports,
+        reexports,
         classes,
         patches,
         orm_refs: orm.found,
@@ -612,6 +643,25 @@ mod tests {
             Some(&("@web/d".to_string(), "d".to_string()))
         );
         assert_eq!(file.exports.star, ["@web/star"]);
+        let reexports: Vec<(&str, &Imported, &str, u32)> = file
+            .reexports
+            .iter()
+            .map(|import| {
+                (
+                    import.source.as_str(),
+                    &import.imported,
+                    import.local.as_str(),
+                    import.location.line.get(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            reexports,
+            [
+                ("@web/d", &Imported::Name("d".into()), "d", 8),
+                ("@web/star", &Imported::Namespace, "*", 9),
+            ]
+        );
         assert_eq!(file.exports.has("A"), Some(true));
         assert_eq!(file.exports.has("gone"), None);
     }

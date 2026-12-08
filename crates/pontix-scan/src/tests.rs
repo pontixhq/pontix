@@ -297,6 +297,106 @@ fn in_code(issues: Vec<Issue>) -> Vec<Issue> {
 }
 
 #[test]
+fn overrides_reach_base_and_the_core_models_a_new_model_inherits() {
+    const FILE: &str = "sale/models.py";
+    let (_old, old) = framework_of(&[
+        ("odoo/__init__.py", ""),
+        (
+            "odoo/models.py",
+            "class BaseModel:\n    def init(self): pass\n",
+        ),
+    ]);
+    let (_new, new) = framework_of(&[
+        ("odoo/__init__.py", ""),
+        (
+            "odoo/orm/models.py",
+            "class BaseModel:\n    def init(self): pass\n",
+        ),
+    ]);
+    let (mut before, mut after) = (source(), target());
+    before.framework = old;
+    after.framework = new;
+    // 18.0: sale.order has `_moved` and `init`; 19.0 moves `_moved` to
+    // `base` and leaves `init` to BaseModel.
+    before.modules[1].models[0].methods.extend([
+        method(FILE, "_moved", &[], 41, 41),
+        method(FILE, "init", &[], 42, 42),
+    ]);
+    after.modules[0].models.push(model(
+        "base/models.py",
+        "base",
+        Inherit::Absent,
+        vec![],
+        vec![method("base/models.py", "_moved", &[], 41, 5)],
+    ));
+    for addons in [&mut before, &mut after] {
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.models[0].methods.extend([
+            overriding("custom_sale/models.py", "_moved", 70),
+            overriding("custom_sale/models.py", "init", 71),
+        ]);
+        // `_name` of its own built on sale.order.
+        custom.models.push(ModelDef {
+            name: Some(name("custom.copy")),
+            ..model(
+                "custom_sale/models.py",
+                "sale.order",
+                extends("sale.order"),
+                vec![],
+                vec![
+                    overriding("custom_sale/models.py", "_old_hook", 80),
+                    overriding("custom_sale/models.py", "_prepare_invoice", 81),
+                ],
+            )
+        });
+    }
+    let scan = scan(&before, &after, &[ModuleName::new("custom_sale")], &[]);
+    let found: Vec<(u32, &Problem)> = scan
+        .issues
+        .iter()
+        .filter(|issue| issue.at.line.get() >= 70)
+        .filter(|issue| {
+            matches!(
+                issue.problem,
+                Problem::OverriddenMethodGone { .. }
+                    | Problem::OverriddenMethodParams { .. }
+                    | Problem::OverriddenMethodBody { .. }
+            )
+        })
+        .map(|issue| (issue.at.line.get(), &issue.problem))
+        .collect();
+    // `_moved` and `init` still reach a definition, `_moved` one that
+    // another module now gives; the copy's `_prepare_invoice` changed logic
+    // is not said for a model of its own.
+    assert_eq!(
+        found,
+        [
+            (
+                70,
+                &Problem::OverriddenMethodBody {
+                    model: name("sale.order"),
+                    method: "_moved".to_string(),
+                    calls_super: true,
+                    renamed_params: None,
+                }
+            ),
+            (
+                80,
+                &Problem::OverriddenMethodGone {
+                    model: name("sale.order"),
+                    method: "_old_hook".to_string(),
+                    calls_super: true,
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
 fn finds_each_kind_of_breakage_with_its_evidence() {
     let found: Vec<(u32, Problem, Since)> = in_code(scanned().issues)
         .into_iter()
@@ -2304,6 +2404,11 @@ fn web_client_code_is_checked_against_each_version() {
          patch(ListController.prototype, {\n    duplicate() {},\n    keep() {},\n    onSave() {},\n    mine() {},\n});\n\
          import { options } from \"@web_editor/js/editor\";",
     );
+    // Re-exports load what they name as imports do.
+    write(
+        "custom/custom_web/static/src/reexports.js",
+        "export { useGone } from \"@web/core/hooks\";\nexport * from \"@web/core/old\";",
+    );
     // Tests import what Odoo names from `static/src`: `@web/../tests/...`.
     write(
         "custom/custom_web/static/tests/tour.js",
@@ -2369,6 +2474,40 @@ fn web_client_code_is_checked_against_each_version() {
                 "ListController.prototype.onSave".to_string(),
                 8
             ),
+        ]
+    );
+    let lines = |subject: &str| -> Vec<(String, u32)> {
+        report
+            .findings
+            .iter()
+            .find(|finding| finding.subject == subject)
+            .expect("a finding")
+            .locations
+            .iter()
+            .map(|at| {
+                (
+                    at.file
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    at.line.get(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        lines("@web/core/hooks useGone"),
+        [
+            ("list_patch.js".to_string(), 2),
+            ("reexports.js".to_string(), 1)
+        ]
+    );
+    assert_eq!(
+        lines("@web/core/old"),
+        [
+            ("list_patch.js".to_string(), 3),
+            ("reexports.js".to_string(), 2)
         ]
     );
     let tests = report

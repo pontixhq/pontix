@@ -13,6 +13,9 @@ pub struct JsFile {
     pub imports: Vec<JsImport>,
     /// What the module exports.
     pub exports: JsExports,
+    /// What `export ... from` takes from another module, as imports bound
+    /// to the exported names: Odoo's loader needs that module and name too.
+    pub reexports: Vec<JsImport>,
     /// Top-level classes, by local name.
     pub classes: BTreeMap<String, JsClass>,
     /// `patch(...)` calls, with `patch` imported from `@web/core/utils/patch`.
