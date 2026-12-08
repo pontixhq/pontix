@@ -743,9 +743,12 @@ impl<'a, 's> Code<'a, 's> {
                 Ty::Plain | Ty::Framework(_) => None,
             },
             Expr::Call(call) => self.call(call),
-            Expr::BinOp(binop) if binop.op == Operator::BitOr => {
-                let left = self.ty(&binop.left)?;
-                (self.ty(&binop.right)? == left).then_some(left)
+            // `a | b`, `a & b`, `a - b` on records give records of `a`'s
+            // model: Odoo refuses to mix two.
+            Expr::BinOp(binop)
+                if matches!(binop.op, Operator::BitOr | Operator::BitAnd | Operator::Sub) =>
+            {
+                self.records(&binop.left)
             }
             // `records and records.sorted(...)[:1]`: what it gives is one of
             // its parts, so all of them must agree.
@@ -1938,6 +1941,32 @@ mod tests {
                 "stock.quant:state vals 21",
                 "stock.quant: attr 22",
                 "stock.lot: attr 23",
+            ]
+        );
+    }
+
+    #[test]
+    fn records_combined_with_operators_keep_the_left_model() {
+        let refs = model_refs(&[
+            "from odoo import models",
+            "class Move(models.Model):",
+            "    _inherit = 'account.move'",
+            "    def run(self, other):",
+            "        menus = self.env['ir.ui.menu'].browse()",
+            "        root = self.env.ref('base.menu_root')",
+            "        (menus - root).groups_id = False",
+            "        (menus & root).name",
+            "        (self.line_ids | other).quantity",
+            "        (other - menus).name",
+        ]);
+        assert_eq!(
+            refs,
+            [
+                "ir.ui.menu: attr 5",
+                "ir.ui.menu:groups_id attr 7",
+                "ir.ui.menu:name attr 8",
+                "self:line_ids.quantity attr 9",
+                "self:line_ids attr 9",
             ]
         );
     }
