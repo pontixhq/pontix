@@ -697,6 +697,7 @@ fn api_use(how: &ApiUse) -> String {
         ApiUse::OrmCall(model) => {
             format!("called on {model} through the ORM in web client code")
         }
+        ApiUse::Button(model) => format!("called by a view button on {model}"),
         ApiUse::Test(inner) => format!("{} in tests", api_use(inner)),
     }
 }

@@ -18,12 +18,12 @@ use pontix_index::{Framework, Installation, Lookup, Module};
 use pontix_parsers::ViewSchema;
 
 use crate::findings::only_renamed;
-use crate::path::{Scope, Walk, lookup, walk};
+use crate::path::{Scope, Walk, lookup, reach, walk};
 
 mod code;
 mod js;
 mod qweb;
-use crate::{Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since};
+use crate::{ApiUse, Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since};
 
 /// Where Odoo 19 names a class's model: only a string `_inherit` becomes
 /// `_name`, otherwise the name comes from the class name. Odoo 18 used a
@@ -510,6 +510,7 @@ impl Checker<'_, '_, '_, '_> {
                 if let Some(view) = &record.view {
                     self.view_targets(&id, view);
                     self.view_schema(&id, view);
+                    self.view_buttons(module, &id, view);
                 }
             }
             self.in_data_file = !demo.contains(path);
@@ -694,6 +695,114 @@ impl Checker<'_, '_, '_, '_> {
             }
         }
         self.schema_attributes(&view_type, &found);
+    }
+
+    /// The methods the `type="object"` buttons a view adds call, on the
+    /// model of the view or of the embedded view each sits in: Odoo
+    /// refuses a view whose button calls a method the model lacks. Buttons
+    /// a spec only locates are the inherited view's.
+    fn view_buttons(&mut self, module: &Module, id: &str, view: &View) {
+        let Some(own) = &view.arch else {
+            return;
+        };
+        let Some(model) = self.view_model(&module.name, view) else {
+            return;
+        };
+        let mut found = Vec::new();
+        if view.inherit_id.is_none() {
+            self.buttons(own, &model, &mut found);
+        } else {
+            let from = self.scope.0;
+            let in_source = |module: &ModuleName| from.has(module);
+            let Some(mut before) = self.versions.source.views.before(id, &in_source) else {
+                return;
+            };
+            for spec in views::specs(own) {
+                let Located::Found(path) = views::locate(&before, spec) else {
+                    break;
+                };
+                let position = spec.attribute("position").unwrap_or("inside");
+                if position != "attributes" {
+                    // Content goes inside the target, or beside it in its parent.
+                    let depth = if position == "inside" {
+                        path.len()
+                    } else {
+                        path.len().saturating_sub(1)
+                    };
+                    if let Some(at) = self.model_at(&before, &path[..depth], &model) {
+                        for child in spec
+                            .children
+                            .iter()
+                            .filter(|child| child.attribute("position").is_none())
+                        {
+                            self.buttons(child, &at, &mut found);
+                        }
+                    }
+                }
+                if !views::apply_spec(&mut before, spec) {
+                    break;
+                }
+            }
+        }
+        for (model, method, at) in found {
+            self.method_call(&model, &method, ApiUse::Button(model.clone()), &at);
+        }
+    }
+
+    /// The model of the records shown where `path` leads in `arch`: each
+    /// `<field>` on the way holds an embedded view of its comodel.
+    fn model_at(&self, arch: &Element, path: &[usize], model: &ModelName) -> Option<ModelName> {
+        let mut element = arch;
+        let mut model = model.clone();
+        for depth in 0..=path.len() {
+            if element.tag == "field" {
+                model = self.comodel(&model, element)?;
+            }
+            if let Some(&index) = path.get(depth) {
+                element = element.children.get(index)?;
+            }
+        }
+        Some(model)
+    }
+
+    fn comodel(&self, model: &ModelName, field: &Element) -> Option<ModelName> {
+        let name = field.attribute("name")?;
+        reach(
+            &self.versions.source.models,
+            self.scope.0,
+            model,
+            &[name.to_string()],
+        )
+    }
+
+    /// Each `type="object"` button under `element`, with the model it calls
+    /// on. Embedded views of a field Pontix cannot follow are left out.
+    fn buttons(
+        &self,
+        element: &Element,
+        model: &ModelName,
+        found: &mut Vec<(ModelName, String, Location)>,
+    ) {
+        if element.tag == "button"
+            && element.attribute("type") == Some("object")
+            && let Some(name) = element.attribute("name")
+        {
+            found.push((model.clone(), name.to_string(), element.location.clone()));
+        }
+        if element.children.is_empty() {
+            return;
+        }
+        let inner = if element.tag == "field" {
+            match self.comodel(model, element) {
+                Some(comodel) => comodel,
+                None => return,
+            }
+        } else {
+            model.clone()
+        };
+        for child in &element.children {
+            self.buttons(child, &inner, found);
+        }
     }
 
     /// Reports each (element, attribute, where) the target schema of the

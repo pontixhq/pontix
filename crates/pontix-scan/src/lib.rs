@@ -523,6 +523,8 @@ pub enum ApiUse {
     /// Calls it on the model through the ORM in the web client:
     /// `orm.call(model, method)`.
     OrmCall(ModelName),
+    /// A `type="object"` button of a view calls it on the model.
+    Button(ModelName),
     /// Any of these, in the module's tests.
     Test(Box<ApiUse>),
 }

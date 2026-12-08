@@ -1772,6 +1772,106 @@ fn attributes_the_target_view_schema_no_longer_allows_are_errors() {
 }
 
 #[test]
+fn methods_view_buttons_call_are_checked_on_the_model_they_sit_in() {
+    let xml = |file: &str, body: &str| {
+        let parsed = pontix_parsers::parse_xml(file.as_ref(), &format!("<odoo>{body}</odoo>"));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        (PathBuf::from(file), parsed.data)
+    };
+    let (_old, old) = framework_of(&[
+        ("odoo/__init__.py", ""),
+        (
+            "odoo/models.py",
+            "class BaseModel:\n    def toggle_active(self): pass\n",
+        ),
+    ]);
+    let (_new, new) = framework_of(&[
+        ("odoo/__init__.py", ""),
+        (
+            "odoo/orm/models.py",
+            "class BaseModel:\n    @api.deprecated('use action_archive')\n    def toggle_active(self): pass\n",
+        ),
+    ]);
+    let form = "<record id='view_order_form' model='ir.ui.view'><field name='model'>sale.order</field><field name='arch' type='xml'><form><div name='box'/><field name='partner_id'/></form></field></record>";
+    let mine = xml(
+        "custom_sale/views.xml",
+        "<record id='view_mine' model='ir.ui.view'><field name='model'>sale.order</field><field name='arch' type='xml'>\
+         <form><button name='action_old' type='object'/>\
+         <button name='toggle_active' type='object'/>\
+         <button name='action_confirm' type='object'/>\
+         <button name='%(sale.some_action)d' type='action'/>\
+         <field name='partner_id'><form><button name='toggle_active' type='object'/></form></field>\
+         </form></field></record>\
+         <record id='view_order_form' model='ir.ui.view'><field name='inherit_id' ref='sale.view_order_form'/><field name='arch' type='xml'>\
+         <data>\
+         <div name='box' position='inside'><button name='action_old' type='object'/></div>\
+         <field name='partner_id' position='after'><button name='toggle_active' type='object'/></field>\
+         </data></field></record>",
+    );
+    let setup = |mut addons: Addons, framework: pontix_index::Framework| {
+        addons.framework = framework;
+        addons.modules[0].models.push(model(
+            "base/models.py",
+            "ir.ui.view",
+            Inherit::Absent,
+            vec![],
+            vec![],
+        ));
+        addons.modules[1].data = vec![xml("sale/views.xml", form)];
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.data = vec![mine.clone()];
+        addons
+    };
+    let mut before = setup(source(), old);
+    before.modules[1].models[0]
+        .methods
+        .push(method("sale/models.py", "action_old", &[], 7, 40));
+    let scan = scan(
+        &before,
+        &setup(target(), new),
+        &[ModuleName::new("custom_sale")],
+        &[],
+    );
+    let found: Vec<Problem> = scan
+        .issues
+        .into_iter()
+        .filter(|issue| issue.at.file.ends_with("custom_sale/views.xml"))
+        .map(|issue| issue.problem)
+        .filter(|problem| {
+            matches!(
+                problem,
+                Problem::ApiGone { .. } | Problem::ApiDeprecated { .. }
+            )
+        })
+        .collect();
+    let button = |model: &str| ApiUse::Button(name(model));
+    let gone = Problem::ApiGone {
+        api: "sale.order.action_old".to_string(),
+        how: button("sale.order"),
+    };
+    let deprecated = |model: &str| Problem::ApiDeprecated {
+        api: "BaseModel.toggle_active".to_string(),
+        how: button(model),
+    };
+    // The button inside the embedded form of `partner_id` calls the
+    // partner's method; the one after `partner_id` the order's.
+    assert_eq!(
+        found,
+        [
+            gone.clone(),
+            deprecated("sale.order"),
+            deprecated("res.partner"),
+            gone,
+            deprecated("sale.order"),
+        ]
+    );
+}
+
+#[test]
 fn a_method_only_another_module_defines_is_not_there_for_this_one() {
     // In 19.0 `sale_hook` defines `_old_hook` again, but only `other`, also
     // being upgraded, installs it: for custom_sale the method is gone.

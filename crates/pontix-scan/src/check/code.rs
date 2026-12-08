@@ -321,7 +321,13 @@ impl Checker<'_, '_, '_, '_> {
 
     /// `records.method(...)` on records of `model`: reported when the method
     /// existed before, on the model or on every model through `BaseModel`.
-    fn method_call(&mut self, model: &ModelName, method: &str, how: ApiUse, at: &Location) {
+    pub(super) fn method_call(
+        &mut self,
+        model: &ModelName,
+        method: &str,
+        how: ApiUse,
+        at: &Location,
+    ) {
         let (source, target) = (&self.versions.source, &self.versions.target);
         let (from, to) = self.scope;
         // A model gone for this module is reported where it is used.
