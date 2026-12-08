@@ -12,6 +12,7 @@ pub mod manifest;
 pub mod python;
 pub mod qweb;
 pub mod release;
+pub mod rng;
 mod source;
 pub mod xml;
 pub mod xpath;
@@ -28,5 +29,6 @@ pub use python::{
 };
 pub use qweb::{Chain, QwebExpr, format_expressions, read_expression};
 pub use release::release_version;
+pub use rng::{Allowed, ViewSchema, read_view_schema};
 pub use xml::{TemplatesFile, XmlFile, parse_templates, parse_xml};
 pub use xpath::{XPath, XPathError};

@@ -27,4 +27,4 @@ pub use files::MAX_FILE_SIZE;
 pub use framework::{Api, Framework, Lookup, framework};
 pub use install::{InstallOptions, Installation, ModelRef, install, install_with};
 pub use scan::{AddonImport, Addons, Bound, Module, ScanOptions, scan, scan_with};
-pub use views::{Located, Views, locate, specs};
+pub use views::{Located, SCHEMA_VIEW_TYPES, Views, locate, specs, view_schemas};

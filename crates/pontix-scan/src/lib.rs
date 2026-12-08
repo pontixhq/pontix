@@ -259,6 +259,17 @@ pub enum Problem {
         /// Whether it is an `<xpath>`.
         xpath: bool,
     },
+    /// A view of a type Odoo checks against a RelaxNG schema carries an
+    /// attribute the target's schema no longer allows on that element:
+    /// Odoo refuses the view.
+    ViewAttributeGone {
+        /// The view type: `search`, `list`, ...
+        view_type: String,
+        /// The element's tag.
+        element: String,
+        /// The attribute.
+        attribute: String,
+    },
     /// A web client module the module imports is gone: the module's code
     /// does not load.
     JsModuleGone {

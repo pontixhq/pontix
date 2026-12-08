@@ -7,13 +7,52 @@
 //! architecture unknown rather than wrong: callers stay silent on it.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pontix_core::{Element, Location, ModuleName, View};
-use pontix_parsers::XPath;
+use pontix_parsers::{ViewSchema, XPath, read_view_schema};
 
+use crate::files::Root;
 use crate::install::Installation;
 use crate::registry::qualified;
+
+/// The view types Odoo checks against a RelaxNG schema of `base/rng`.
+pub const SCHEMA_VIEW_TYPES: [&str; 6] =
+    ["calendar", "graph", "pivot", "search", "list", "activity"];
+
+/// The schema of each view type in [`SCHEMA_VIEW_TYPES`], read from the
+/// `rng` folder of the installation's `base` module. Empty without `base`;
+/// a type whose schema cannot be read is left out.
+pub fn view_schemas(installation: &Installation<'_>) -> BTreeMap<&'static str, ViewSchema> {
+    let Some(base) = installation
+        .modules
+        .iter()
+        .find(|module| module.name.as_str() == "base")
+    else {
+        return BTreeMap::new();
+    };
+    let dir = base.path.join("rng");
+    let Ok(root) = Root::new(&base.path) else {
+        return BTreeMap::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return BTreeMap::new();
+    };
+    let files: BTreeMap<String, String> = entries
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let name = path.file_name()?.to_str()?.to_string();
+            if !name.ends_with(".rng") {
+                return None;
+            }
+            Some((name, root.read(&path).ok()?))
+        })
+        .collect();
+    SCHEMA_VIEW_TYPES
+        .into_iter()
+        .filter_map(|view_type| Some((view_type, read_view_schema(&files, &dir, view_type)?)))
+        .collect()
+}
 
 /// Odoo's default view priority.
 const DEFAULT_PRIORITY: i64 = 16;

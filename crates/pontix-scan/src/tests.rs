@@ -1658,6 +1658,120 @@ fn xpaths_and_locators_that_find_nothing_in_the_target_view_are_errors() {
 }
 
 #[test]
+fn attributes_the_target_view_schema_no_longer_allows_are_errors() {
+    use pontix_core::PtxCode;
+
+    let xml = |file: &str, body: &str| {
+        let parsed = pontix_parsers::parse_xml(file.as_ref(), &format!("<odoo>{body}</odoo>"));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        (PathBuf::from(file), parsed.data)
+    };
+    // The search view schema of each version: 19.0 drops `expand` and
+    // `string` from `<group>`.
+    let schema = |group: &str| {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(dir.path().join("rng")).expect("the rng folder");
+        std::fs::write(
+            dir.path().join("rng/search_view.rng"),
+            format!(
+                r#"<rng:grammar xmlns:rng="http://relaxng.org/ns/structure/1.0">
+<rng:start><rng:element name="search">
+  <rng:zeroOrMore><rng:element name="filter"><rng:attribute name="name"/></rng:element></rng:zeroOrMore>
+  <rng:zeroOrMore><rng:element name="group">
+    <rng:optional><rng:attribute name="name"/></rng:optional>
+{group}
+    <rng:zeroOrMore><rng:element name="filter"><rng:attribute name="name"/></rng:element></rng:zeroOrMore>
+  </rng:element></rng:zeroOrMore>
+</rng:element></rng:start>
+</rng:grammar>"#
+            ),
+        )
+        .expect("the schema");
+        dir
+    };
+    let old = schema(
+        "    <rng:optional><rng:attribute name=\"expand\"/></rng:optional>\n    <rng:optional><rng:attribute name=\"string\"/></rng:optional>",
+    );
+    let new = schema("");
+    let search = "<record id='view_order_search' model='ir.ui.view'><field name='model'>sale.order</field><field name='arch' type='xml'><search><filter name='a'/><group name='g'/></search></field></record>";
+    let mine = xml(
+        "custom_sale/views.xml",
+        "<record id='view_mine' model='ir.ui.view'><field name='model'>sale.order</field><field name='arch' type='xml'>\
+         <search><group expand='0' string='Group By'><filter name='b'/></group></search>\
+         </field></record>\
+         <record id='view_order_search' model='ir.ui.view'><field name='inherit_id' ref='sale.view_order_search'/><field name='arch' type='xml'>\
+         <data>\
+         <xpath expr=\"//filter[@name='a']\" position='after'><group expand='1'/></xpath>\
+         <group name='g' position='attributes'><attribute name='string'>X</attribute><attribute name='expand'/></group>\
+         <group name='g' position='inside'><filter name='c'/></group>\
+         </data></field></record>",
+    );
+    let (mut source, mut target) = (source(), target());
+    for (addons, dir) in [(&mut source, &old), (&mut target, &new)] {
+        addons.modules[0].path = dir.path().to_path_buf();
+        addons.modules[0].models.push(model(
+            "base/models.py",
+            "ir.ui.view",
+            Inherit::Absent,
+            vec![],
+            vec![],
+        ));
+        addons.modules[1].data = vec![xml("sale/views.xml", search)];
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.data = vec![mine.clone()];
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
+    let gone: Vec<(String, String)> = scan
+        .issues
+        .iter()
+        .filter_map(|issue| match &issue.problem {
+            Problem::ViewAttributeGone {
+                view_type,
+                element,
+                attribute,
+            } => {
+                assert_eq!(view_type, "search");
+                Some((element.clone(), attribute.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    // The removed `expand` and the `group` the second spec only locates are
+    // not the view's own.
+    let pair = |element: &str, attribute: &str| (element.to_string(), attribute.to_string());
+    assert_eq!(
+        gone,
+        [
+            pair("group", "expand"),
+            pair("group", "string"),
+            pair("group", "expand"),
+            pair("group", "string"),
+        ]
+    );
+    let finding = report(&scan)
+        .findings
+        .into_iter()
+        .find(|finding| finding.code == PtxCode::X305)
+        .expect("an X305 finding");
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(
+        finding.message,
+        "<group expand> is no longer allowed in a search view by the 19.0 view schema: Odoo refuses the view and the module does not install."
+    );
+    let pontix_core::Basis::Core(basis) = &finding.basis else {
+        panic!("a core basis: {:?}", finding.basis);
+    };
+    assert_eq!(
+        basis.before().expect("the source schema").file,
+        old.path().join("rng/search_view.rng")
+    );
+}
+
+#[test]
 fn a_method_only_another_module_defines_is_not_there_for_this_one() {
     // In 19.0 `sale_hook` defines `_old_hook` again, but only `other`, also
     // being upgraded, installs it: for custom_sale the method is gone.

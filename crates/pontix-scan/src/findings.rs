@@ -482,6 +482,17 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 if *xpath { "XPath" } else { "Locator" }
             ),
         ),
+        Problem::ViewAttributeGone {
+            view_type,
+            element,
+            attribute,
+        } => plain(
+            PtxCode::X305,
+            format!("{view_type} {element} {attribute}"),
+            format!(
+                "<{element} {attribute}> is no longer allowed in a {view_type} view by the {target} view schema: Odoo refuses the view and the module does not install."
+            ),
+        ),
         Problem::DemoRecordInData { xmlid } => plain(
             PtxCode::R602,
             xmlid.clone(),

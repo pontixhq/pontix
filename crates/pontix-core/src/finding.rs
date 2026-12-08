@@ -97,6 +97,9 @@ pub enum PtxCode {
     R602,
     /// An inheriting view's XPath finds nothing in the view it inherits.
     X301,
+    /// A view carries an attribute the target's view schema no longer
+    /// allows on that element: Odoo refuses the view.
+    X305,
     /// A test relies on a record only demo data creates, and the target
     /// makes databases without demo data by default.
     T802,
@@ -150,6 +153,7 @@ impl PtxCode {
             Self::R601 => "PTX-R601",
             Self::R602 => "PTX-R602",
             Self::X301 => "PTX-X301",
+            Self::X305 => "PTX-X305",
             Self::T802 => "PTX-T802",
             Self::D901 => "PTX-D901",
             Self::D902 => "PTX-D902",

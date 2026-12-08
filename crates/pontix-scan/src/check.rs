@@ -15,6 +15,7 @@ use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
 use pontix_index::views::{self, Located, Views};
 use pontix_index::{Framework, Installation, Lookup, Module};
+use pontix_parsers::ViewSchema;
 
 use crate::findings::only_renamed;
 use crate::path::{Scope, Walk, lookup, walk};
@@ -64,6 +65,8 @@ pub(crate) struct Side<'i, 'a> {
     keyword_calls: BTreeSet<(&'a str, &'a str)>,
     /// Every decimal precision, with the module whose data declares it.
     precisions: Vec<(&'a ModuleName, &'a Precision)>,
+    /// The RelaxNG schema of each view type Odoo checks against one.
+    schemas: BTreeMap<&'static str, ViewSchema>,
 }
 
 impl<'i, 'a> Side<'i, 'a> {
@@ -101,6 +104,7 @@ impl<'i, 'a> Side<'i, 'a> {
                         .map(move |precision| (&module.name, precision))
                 })
                 .collect(),
+            schemas: views::view_schemas(full),
         }
     }
 }
@@ -111,6 +115,17 @@ impl Side<'_, '_> {
         self.definers
             .get(model)
             .is_some_and(|modules| modules.iter().any(|module| scope.has(module)))
+    }
+}
+
+/// Each attribute an element and those it holds carry, with the element's
+/// tag and location.
+fn given(element: &Element, found: &mut Vec<(String, String, Location)>) {
+    for (name, _) in &element.attributes {
+        found.push((element.tag.clone(), name.clone(), element.location.clone()));
+    }
+    for child in &element.children {
+        given(child, found);
     }
 }
 
@@ -494,6 +509,7 @@ impl Checker<'_, '_, '_, '_> {
                 // reported once, as that field.
                 if let Some(view) = &record.view {
                     self.view_targets(&id, view);
+                    self.view_schema(&id, view);
                 }
             }
             self.in_data_file = !demo.contains(path);
@@ -615,6 +631,106 @@ impl Checker<'_, '_, '_, '_> {
             }
             // In the target, a spec that no longer applies is passed over.
             views::apply_spec(&mut after, spec);
+        }
+    }
+
+    /// The attributes a view gives elements of a schema-checked view type
+    /// that the source schema allows there and the target one no longer
+    /// does. Elements a spec only locates are the inherited view's, not
+    /// this one's.
+    fn view_schema(&mut self, id: &str, view: &View) {
+        let Some(own) = &view.arch else {
+            return;
+        };
+        let mut found = Vec::new();
+        if view.inherit_id.is_none() {
+            given(own, &mut found);
+            self.schema_attributes(&own.tag, &found);
+            return;
+        }
+        let from = self.scope.0;
+        let in_source = |module: &ModuleName| from.has(module);
+        let Some(mut before) = self.versions.source.views.before(id, &in_source) else {
+            return;
+        };
+        let view_type = before.tag.clone();
+        if !self
+            .versions
+            .target
+            .schemas
+            .contains_key(view_type.as_str())
+        {
+            return;
+        }
+        for spec in views::specs(own) {
+            if spec.attribute("position") == Some("attributes") {
+                if let Located::Found(path) = views::locate(&before, spec)
+                    && let Some(target) = before.at(&path)
+                {
+                    for attribute in spec.children.iter().filter(|child| {
+                        child.tag == "attribute"
+                            && (child.text.is_some() || child.attribute("add").is_some())
+                    }) {
+                        if let Some(name) = attribute.attribute("name") {
+                            found.push((
+                                target.tag.as_str().to_string(),
+                                name.to_string(),
+                                attribute.location.clone(),
+                            ));
+                        }
+                    }
+                }
+            } else {
+                for child in spec
+                    .children
+                    .iter()
+                    .filter(|child| child.attribute("position").is_none())
+                {
+                    given(child, &mut found);
+                }
+            }
+            if !views::apply_spec(&mut before, spec) {
+                break;
+            }
+        }
+        self.schema_attributes(&view_type, &found);
+    }
+
+    /// Reports each (element, attribute, where) the target schema of the
+    /// view type no longer allows and the source one did.
+    fn schema_attributes(&mut self, view_type: &str, found: &[(String, String, Location)]) {
+        let (Some(source), Some(target)) = (
+            self.versions.source.schemas.get(view_type),
+            self.versions.target.schemas.get(view_type),
+        ) else {
+            return;
+        };
+        for (element, attribute, at) in found {
+            let (Some(before), Some(after)) =
+                (source.elements.get(element), target.elements.get(element))
+            else {
+                continue;
+            };
+            let Some(allowed) = before.attributes.get(attribute) else {
+                continue;
+            };
+            if after.any || after.attributes.contains_key(attribute) {
+                continue;
+            }
+            self.push(
+                at,
+                Problem::ViewAttributeGone {
+                    view_type: view_type.to_string(),
+                    element: element.clone(),
+                    attribute: attribute.clone(),
+                },
+                Since::Upgrade,
+                Evidence {
+                    before: Some(allowed.clone()),
+                    after: Some(after.location.clone()),
+                    rule: None,
+                },
+            );
         }
     }
 
