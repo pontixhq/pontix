@@ -11,6 +11,11 @@ them again.
 > [Threats to validity](#threats-to-validity) before quoting a number: the
 > rounds below were also used to improve Pontix, so they flatter it.
 
+> Blind round 8 (8 December 2026, Pontix `a1a7c67`, 5 modules drawn at
+> random): recall 77.8% (14 of 18 required keys), 93.3% on what Pontix
+> covers, precision 100% (16 of 16 errors and warnings). See
+> [Blind rounds](#blind-rounds); its keys come from one writer only.
+
 **Read this before quoting any number below.**
 
 - **These rounds trained Pontix.** Rounds 1 to 7 were run while Pontix was
@@ -38,6 +43,7 @@ them again.
 - [Judging](#judging)
 - [Bias and independent keys](#bias-and-independent-keys)
 - [Metrics](#metrics)
+- [Blind rounds](#blind-rounds)
 - [Results](#results)
 - [False negatives](#false-negatives)
 - [False positives](#false-positives)
@@ -196,6 +202,65 @@ Each rate is shown with its 95% confidence interval (Wilson score), and
 with the counts it comes from, since the dataset is small.
 
 Results are also given per PTX code and per kind of module.
+
+## Blind rounds
+
+Rounds drawn at random and kept out of development: Pontix is frozen at
+one commit until the round's results are recorded, and no module of the
+pool was looked at while Pontix was built. These are the figures to quote.
+
+### Round 8
+
+- **Pontix** `a1a7c67`, 8 December 2026. Odoo 18.0 `e297035c02d9`,
+  19.0 `b558aea35c34`; the OCA commits are in the lab's
+  `validation/putaran-8/commits.csv`.
+- **Pool.** 286 OCA modules with a 19.0 port (a manifest in the 18.0 and
+  19.0 branches, installable, version 19.0), from 23 repositories outside
+  the corpus used to test Pontix during development, without the modules
+  of rounds 1 to 7 and without modules named during development.
+- **Draw.** Seed 20261208, one module from each of 5 kinds of module, the
+  kinds shuffled by the seed: `project_version` (project),
+  `stock_quant_reservation_info` (stock), `mrp_multi_level_estimate`
+  (manufacturing), `social_media_base` (technical), `report_xlsx_helper`
+  (reporting).
+- **Keys.** Written before Pontix was run on these modules, by one of
+  the builders; their SHA-256 was recorded before the run and checked
+  after it. 20 keys: 14 required, 4 required in tests, 2 deprecations;
+  4 negative controls. The planned second writer (`report_xlsx_helper`)
+  did not key the module, so this round has no key agreement.
+- **One key corrected after the run, openly.** For `project_version`,
+  the key named the right line and that it must change, but the wrong
+  cause: `<group expand="0">` in an inheriting view is a locator for
+  the core group, not content checked by the view schema. Pontix's
+  reason (`PTX-X301`) is the right one.
+- **Judging.** All 17 findings were judged by the key writer and by a
+  second person, who did not see the first judgments: 16 of 17 agreed at
+  first, 17 of 17 after discussing the one marked unsure
+  (`res.groups.category_id`, which 19.0 moves to
+  `res.groups.privilege`).
+
+| Metric | Round 8 |
+| --- | --- |
+| Recall | 77.8% (14 of 18; 95% CI 54.8%–91.0%) |
+| Recall, covered only | 93.3% (14 of 15; 70.2%–98.8%) |
+| Deprecation recall | 50.0% (1 of 2; 9.5%–90.5%) |
+| Precision, errors and warnings | 100% (16 of 16; 80.6%–100%) |
+| Precision, all | 100% (17 of 17; 81.6%–100%) |
+| Negative controls | 4 of 4 not reported |
+| Key agreement | not measured (one writer) |
+
+Missed keys:
+
+| Module | Key | Why |
+| --- | --- | --- |
+| `social_media_base` | Search views use `expand` and `string` on `<group>`, which the 19.0 view schema no longer allows: install fails | Not covered: Pontix does not check views against Odoo's RelaxNG schemas |
+| `social_media_base` | Rendering a missing QWeb template raises `MissingError` in 19.0, not `ValueError`: the `except ValueError` no longer catches it | Not covered: behavior |
+| `mrp_multi_level_estimate` | A test sets `uom.uom.rounding`, computed from a decimal precision in 19.0: setting it no longer changes rounding | Not covered: behavior |
+| `social_media_base` | Tests write `ir.ui.menu.groups_id`, now `group_ids`, on `(menus - root)` | Covered, missed: the difference of two recordsets is not typed (the same key's `res.users.groups_id` writes were caught) |
+| `social_media_base` | A view button calls `toggle_active`, deprecated in 19.0 | Not covered: `PTX-A102` reads Python calls, not view buttons |
+
+One finding was right but not in the keys: `PTX-P403` (info) on
+`ir.http.session_info`, whose core body changed.
 
 ## Results
 
@@ -392,6 +457,9 @@ each round and count the results.
   their result is recorded, give the figure to quote.
 - **Chosen modules.** Rounds 1 to 7 were picked by hand; the seeded draw
   starts with round 8.
+- **One writer in round 8.** The second writer did not key round 8, so
+  its keys come from a builder of Pontix only and no key agreement is
+  measured for it.
 - **OCA modules are not client modules.** Client code may use patterns
   OCA code avoids, and the reverse.
 - **OCA's port is taken as the reference.** A port can miss a required
@@ -411,3 +479,4 @@ each round and count the results.
 | Date | Pontix commit | Modules | Recall | Precision (errors and warnings) | Notes |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-07 | `1d7186a` | 29 | 90.6% (116 of 128) | 100% (180 of 180) | First run of this protocol; rounds 1 to 7, also used during development. |
+| 2026-12-08 | `a1a7c67` | 5 | 77.8% (14 of 18) | 100% (16 of 16) | Blind round 8, drawn with seed 20261208; keys from one writer. |
