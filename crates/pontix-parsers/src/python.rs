@@ -722,6 +722,9 @@ struct EnvRefs {
     precisions: Vec<(String, TextSize)>,
     /// The names and attributes assigned `env['ir.actions.report']`.
     reports: HashSet<String>,
+    /// `alias = name` assignments, as (alias, name): resolved once the
+    /// file is read, so their order does not matter.
+    aliases: Vec<(String, String)>,
     /// Calls that render a report on a name or attribute: a report rendered
     /// by reference when the name holds `ir.actions.report`, else the kind
     /// kept, if any (`_render` is also how other models render templates).
@@ -738,7 +741,22 @@ enum Named {
 
 impl EnvRefs {
     fn resolved(mut self) -> impl Iterator<Item = (String, RefKind, TextSize)> {
-        let reports = std::mem::take(&mut self.reports);
+        // Flow-insensitive: a name assigned a report anywhere in the file is
+        // a report everywhere in it, and so are its aliases.
+        // shortcut: no data flow, upgrade if a false positive shows it matters.
+        let mut reports = std::mem::take(&mut self.reports);
+        loop {
+            let found: Vec<String> = self
+                .aliases
+                .iter()
+                .filter(|(alias, name)| reports.contains(name) && !reports.contains(alias))
+                .map(|(alias, _)| alias.clone())
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            reports.extend(found);
+        }
         self.found.extend(self.maybe_reports.drain(..).filter_map(
             |(receiver, named, at, otherwise)| {
                 let kind = if reports.contains(&receiver) {
@@ -765,12 +783,22 @@ impl EnvRefs {
     }
 }
 
-/// The key a name or an attribute is assigned under: `report_name`, or
-/// `.report_name` for an attribute of any receiver.
+/// The key a name or an attribute is assigned under, as written:
+/// `report_name`, `self.report_name`, `wizard.report.name`. `cls.x` is
+/// `self.x`: what `setUpClass` sets, test methods read through `self`.
+/// `None` for anything else, such as an attribute of a call's result, so
+/// that two objects never share a key.
 fn bound_key(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Name(name) => Some(name.id.to_string()),
-        Expr::Attribute(attribute) => Some(format!(".{}", attribute.attr)),
+        Expr::Name(name) => Some(match name.id.as_str() {
+            "cls" => "self".to_string(),
+            other => other.to_string(),
+        }),
+        Expr::Attribute(attribute) => Some(format!(
+            "{}.{}",
+            bound_key(&attribute.value)?,
+            attribute.attr
+        )),
         _ => None,
     }
 }
@@ -802,23 +830,6 @@ fn report_model(expr: &Expr) -> bool {
     }
 }
 
-/// Whether `expr` is `env.ref(...)`: a report, when a report method is
-/// called on it.
-fn env_ref(expr: &Expr) -> bool {
-    let Expr::Call(call) = expr else {
-        return false;
-    };
-    let Expr::Attribute(attribute) = &*call.func else {
-        return false;
-    };
-    attribute.attr.as_str() == "ref"
-        && match &*attribute.value {
-            Expr::Name(name) => name.id.as_str() == "env",
-            Expr::Attribute(env) => env.attr.as_str() == "env",
-            _ => false,
-        }
-}
-
 /// The record name a call's argument writes.
 fn named(expr: &Expr) -> Option<Named> {
     match expr {
@@ -829,12 +840,19 @@ fn named(expr: &Expr) -> Option<Named> {
 
 impl<'s> Visitor<'s> for EnvRefs {
     fn visit_stmt(&mut self, stmt: &'s Stmt) {
-        if let Stmt::Assign(assign) = stmt
-            && (report_model(&assign.value)
-                || bound_key(&assign.value).is_some_and(|key| self.reports.contains(&key)))
-        {
-            self.reports
-                .extend(assign.targets.iter().filter_map(bound_key));
+        if let Stmt::Assign(assign) = stmt {
+            if report_model(&assign.value) {
+                self.reports
+                    .extend(assign.targets.iter().filter_map(bound_key));
+            } else if let Some(name) = bound_key(&assign.value) {
+                self.aliases.extend(
+                    assign
+                        .targets
+                        .iter()
+                        .filter_map(bound_key)
+                        .map(|alias| (alias, name.clone())),
+                );
+            }
         }
         if let Stmt::Assign(assign) = stmt
             && let Expr::StringLiteral(literal) = &*assign.value
@@ -897,7 +915,9 @@ impl<'s> Visitor<'s> for EnvRefs {
                 ("_render_qweb_pdf" | "_render_qweb_html" | "_render_qweb_text", first) => {
                     if let Some(named) = named(first) {
                         let receiver = &*attribute.value;
-                        if report_model(receiver) || env_ref(receiver) {
+                        // `env.ref(...)` names a record of any model: it
+                        // falls to the unknown receivers below.
+                        if report_model(receiver) {
                             self.found.push((named, RefKind::ReportRef, call.start()));
                         } else if let Some(key) = bound_key(receiver) {
                             self.maybe_reports.push((
@@ -1454,19 +1474,48 @@ mod tests {
             .map(|r| (r.xmlid.as_str(), r.kind, r.location.line.get()))
             .collect();
         // `ir.qweb` and other models render templates with `_render` too;
-        // on a receiver not known to be a report, the `_render_qweb_*`
-        // methods only count as a `report_name`, never as an external id.
+        // on a receiver not known to be a report, `env.ref(...)` included,
+        // the `_render_qweb_*` methods only count as a `report_name`, never
+        // as an external id.
         assert_eq!(
             refs,
             [
                 ("mod.action_two", RefKind::ReportRef, 7),
-                ("mod.report_four", RefKind::ReportRef, 11),
+                ("mod.report_four", RefKind::ReportName, 11),
                 ("mod.action_four", RefKind::Python, 11),
                 ("mod.report_five", RefKind::ReportName, 12),
                 ("mod.report_one", RefKind::ReportRef, 6),
                 ("mod.report_three", RefKind::ReportName, 10),
             ]
         );
+    }
+
+    #[test]
+    fn names_are_bound_per_object_and_aliases_in_any_order() {
+        let file = parse(&[
+            "class TestReport(TransactionCase):",
+            "    @classmethod",
+            "    def setUpClass(cls):",
+            "        cls.report_name = 'mod.report_one'",
+            "    def test_alias_first(self):",
+            "        report_alias = report_obj",
+            "        report_alias._render(self.report_name, [1])",
+            "    def test_late(self):",
+            "        report_obj = self.env['ir.actions.report']",
+            "    def test_other(self):",
+            "        wizard.report = self.env['ir.actions.report']",
+            "        other.report._render('mod.report_two', [1])",
+            "        other.name = 'mod.report_three'",
+            "        self.env['ir.actions.report']._render(wizard.name, [1])",
+        ]);
+        let refs: Vec<(&str, RefKind, u32)> = file
+            .xmlid_refs
+            .iter()
+            .map(|r| (r.xmlid.as_str(), r.kind, r.location.line.get()))
+            .collect();
+        // `cls.report_name` is read as `self.report_name`; `other.report`
+        // is not `wizard.report`, and `wizard.name` was never assigned.
+        assert_eq!(refs, [("mod.report_one", RefKind::ReportRef, 7)]);
     }
 
     #[test]
