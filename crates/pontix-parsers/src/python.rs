@@ -722,10 +722,10 @@ struct EnvRefs {
     precisions: Vec<(String, TextSize)>,
     /// The names and attributes assigned `env['ir.actions.report']`.
     reports: HashSet<String>,
-    /// `_render(...)` and `_get_report(...)` calls on a name or attribute,
-    /// kept when it holds `ir.actions.report`: other models render templates
-    /// with `_render` too.
-    maybe_reports: Vec<(String, Named, TextSize)>,
+    /// Calls that render a report on a name or attribute: a report rendered
+    /// by reference when the name holds `ir.actions.report`, else the kind
+    /// kept, if any (`_render` is also how other models render templates).
+    maybe_reports: Vec<(String, Named, TextSize, Option<RefKind>)>,
 }
 
 /// A record name as a call writes it.
@@ -739,12 +739,16 @@ enum Named {
 impl EnvRefs {
     fn resolved(mut self) -> impl Iterator<Item = (String, RefKind, TextSize)> {
         let reports = std::mem::take(&mut self.reports);
-        self.found.extend(
-            self.maybe_reports
-                .drain(..)
-                .filter(|(receiver, _, _)| reports.contains(receiver))
-                .map(|(_, named, at)| (named, RefKind::ReportRef, at)),
-        );
+        self.found.extend(self.maybe_reports.drain(..).filter_map(
+            |(receiver, named, at, otherwise)| {
+                let kind = if reports.contains(&receiver) {
+                    RefKind::ReportRef
+                } else {
+                    otherwise?
+                };
+                Some((named, kind, at))
+            },
+        ));
         let assigned = self.assigned;
         self.found
             .into_iter()
@@ -796,6 +800,23 @@ fn report_model(expr: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `expr` is `env.ref(...)`: a report, when a report method is
+/// called on it.
+fn env_ref(expr: &Expr) -> bool {
+    let Expr::Call(call) = expr else {
+        return false;
+    };
+    let Expr::Attribute(attribute) = &*call.func else {
+        return false;
+    };
+    attribute.attr.as_str() == "ref"
+        && match &*attribute.value {
+            Expr::Name(name) => name.id.as_str() == "env",
+            Expr::Attribute(env) => env.attr.as_str() == "env",
+            _ => false,
+        }
 }
 
 /// The record name a call's argument writes.
@@ -869,9 +890,25 @@ impl<'s> Visitor<'s> for EnvRefs {
                     }
                 }
                 // Only `ir.actions.report` has these.
+                // A report by reference: its `report_name`, else its external
+                // id. On a receiver not known to hold `ir.actions.report`,
+                // only a matching `report_name` counts for these, whose only
+                // definitions are on that model, and nothing for `_render`.
                 ("_render_qweb_pdf" | "_render_qweb_html" | "_render_qweb_text", first) => {
                     if let Some(named) = named(first) {
-                        self.found.push((named, RefKind::ReportRef, call.start()));
+                        let receiver = &*attribute.value;
+                        if report_model(receiver) || env_ref(receiver) {
+                            self.found.push((named, RefKind::ReportRef, call.start()));
+                        } else if let Some(key) = bound_key(receiver) {
+                            self.maybe_reports.push((
+                                key,
+                                named,
+                                call.start(),
+                                Some(RefKind::ReportName),
+                            ));
+                        } else {
+                            self.found.push((named, RefKind::ReportName, call.start()));
+                        }
                     }
                 }
                 ("_render" | "_get_report", first) => {
@@ -879,7 +916,8 @@ impl<'s> Visitor<'s> for EnvRefs {
                         if report_model(&attribute.value) {
                             self.found.push((named, RefKind::ReportRef, call.start()));
                         } else if let Some(receiver) = bound_key(&attribute.value) {
-                            self.maybe_reports.push((receiver, named, call.start()));
+                            self.maybe_reports
+                                .push((receiver, named, call.start(), None));
                         }
                     }
                 }
@@ -1407,19 +1445,26 @@ mod tests {
             "        self.env['ir.qweb']._render('mod.template', {})",
             "        view._render('mod.template2', {})",
             "        self.anything._render_qweb_html('mod.report_three', [1])",
+            "        self.env.ref('mod.action_four')._render_qweb_pdf('mod.report_four', [1])",
+            "        (self.anything or x)._render_qweb_text('mod.report_five', [1])",
         ]);
         let refs: Vec<(&str, RefKind, u32)> = file
             .xmlid_refs
             .iter()
             .map(|r| (r.xmlid.as_str(), r.kind, r.location.line.get()))
             .collect();
-        // `ir.qweb` and other models render templates with `_render` too.
+        // `ir.qweb` and other models render templates with `_render` too;
+        // on a receiver not known to be a report, the `_render_qweb_*`
+        // methods only count as a `report_name`, never as an external id.
         assert_eq!(
             refs,
             [
                 ("mod.action_two", RefKind::ReportRef, 7),
-                ("mod.report_three", RefKind::ReportRef, 10),
+                ("mod.report_four", RefKind::ReportRef, 11),
+                ("mod.action_four", RefKind::Python, 11),
+                ("mod.report_five", RefKind::ReportName, 12),
                 ("mod.report_one", RefKind::ReportRef, 6),
+                ("mod.report_three", RefKind::ReportName, 10),
             ]
         );
     }

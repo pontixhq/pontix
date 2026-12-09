@@ -767,8 +767,8 @@ fn ref_kind(how: RefKind) -> &'static str {
         RefKind::InheritId => "inherited view",
         RefKind::Python => "env.ref() in Python",
         RefKind::Test => "env.ref() in tests",
-        RefKind::ReportName => "_get_report_from_name() in Python",
-        RefKind::TestReportName => "_get_report_from_name() in tests",
+        RefKind::ReportName => "a report found by report_name in Python",
+        RefKind::TestReportName => "a report found by report_name in tests",
         RefKind::ReportRef => "a report rendered by name in Python",
         RefKind::TestReportRef => "a report rendered by name in tests",
     }

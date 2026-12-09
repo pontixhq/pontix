@@ -134,8 +134,9 @@ pub enum RefKind {
     Python,
     /// `env.ref('...')` in the module's tests.
     Test,
-    /// `_get_report_from_name('...')` in Python: the external id holds the
-    /// report's `report_name`.
+    /// `_get_report_from_name('...')` in Python, or a report method called
+    /// on a receiver not known to be a report: the external id holds the
+    /// report's `report_name`, and nothing else is looked up.
     ReportName,
     /// `_get_report_from_name('...')` in the module's tests.
     TestReportName,
