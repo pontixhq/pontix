@@ -16,6 +16,11 @@ them again.
 > covers, precision 100% (16 of 16 errors and warnings). See
 > [Blind rounds](#blind-rounds); its keys come from one writer only.
 
+> Blind round 9 (9 December 2026, Pontix `dac5a90`, 5 modules drawn at
+> random): recall 85.7% (12 of 14 required keys), 92.3% on what Pontix
+> covers, precision 100% (13 of 13 errors and warnings). Keys from one
+> writer only.
+
 **Read this before quoting any number below.**
 
 - **These rounds trained Pontix.** Rounds 1 to 7 were run while Pontix was
@@ -262,6 +267,52 @@ Missed keys:
 One finding was right but not in the keys: `PTX-P403` (info) on
 `ir.http.session_info`, whose core body changed.
 
+### Round 9
+
+- **Pontix** `dac5a90`, 8 December 2026. Odoo 18.0 `e297035c02d9`,
+  19.0 `b558aea35c34`; the OCA commits are in the lab's
+  `validation/putaran-9/commits.csv`.
+- **Pool.** The pool of round 8 without its 5 drawn modules and without
+  `product_secondary_unit`, which earlier results named: 280 modules.
+- **Draw.** Seed `00012502`, chosen by the second person, one module from
+  each of 5 kinds: `website_sale_b2x_alt_price` (e-commerce),
+  `stock_lot_condition` (stock), `queue_job_subscribe` (technical),
+  `report_qweb_parameter` (reporting), `project_task_default_stage`
+  (project).
+- **Keys.** Written before Pontix was run on these modules, by one of
+  the builders; their SHA-256 was recorded before the run and checked
+  after it. 14 keys: 9 required, 4 required in tests, 1 behavior;
+  5 negative controls. No second writer.
+- **Judging.** All 17 findings were judged by the key writer and by a
+  second person: 16 of 17 agreed. The second person marked one unsure:
+  the `PTX-P403` (info) on `product.template._get_combination_info`,
+  which repeats an override that `PTX-P402` already reports as an error.
+  It is counted as not right below.
+
+| Metric | Round 9 |
+| --- | --- |
+| Recall | 85.7% (12 of 14; 95% CI 60.1%–96.0%) |
+| Recall, covered only | 92.3% (12 of 13; 66.7%–98.6%) |
+| Deprecation recall | no deprecation keys |
+| Precision, errors and warnings | 100% (13 of 13; 77.2%–100%) |
+| Precision, all | 94.1% (16 of 17; 73.0%–99.0%) |
+| Negative controls | 5 of 5 not reported (one of them only because its file was not read, see below) |
+| Key agreement | not measured (one writer) |
+
+Missed keys:
+
+| Module | Key | Why |
+| --- | --- | --- |
+| `website_sale_b2x_alt_price` | A template extends `website_sale.product_price` at `//div[@itemprop='offers']`, which 19.0 no longer has: install fails | Covered, missed: the file's root element is `<data>`, which Odoo accepts and Pontix's XML reader skipped, so the whole file went unread |
+| `report_qweb_parameter` | Tests render a report that only demo data creates, by its report name with `_render` | Not covered: `PTX-T802` reads `_get_report_from_name`, not `_render` |
+
+One key was found with another severity: `project.group_project_rating`
+in `groups=` is reported as an error (`PTX-R601`), while 19.0 only logs a
+warning and hides the fields from every user.
+
+Right but not in the keys: `PTX-M003` on `migrations/18.0.1.0.1`, and
+three `PTX-P403` (info) on overrides whose core body changed.
+
 ## Results
 
 ### Per module
@@ -457,9 +508,9 @@ each round and count the results.
   their result is recorded, give the figure to quote.
 - **Chosen modules.** Rounds 1 to 7 were picked by hand; the seeded draw
   starts with round 8.
-- **One writer in round 8.** The second writer did not key round 8, so
-  its keys come from a builder of Pontix only and no key agreement is
-  measured for it.
+- **One writer in rounds 8 and 9.** The second writer did not key these
+  rounds, so their keys come from a builder of Pontix only and no key
+  agreement is measured for them.
 - **OCA modules are not client modules.** Client code may use patterns
   OCA code avoids, and the reverse.
 - **OCA's port is taken as the reference.** A port can miss a required
@@ -480,3 +531,4 @@ each round and count the results.
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-07 | `1d7186a` | 29 | 90.6% (116 of 128) | 100% (180 of 180) | First run of this protocol; rounds 1 to 7, also used during development. |
 | 2026-12-08 | `a1a7c67` | 5 | 77.8% (14 of 18) | 100% (16 of 16) | Blind round 8, drawn with seed 20261208; keys from one writer. |
+| 2026-12-09 | `dac5a90` | 5 | 85.7% (12 of 14) | 100% (13 of 13) | Blind round 9, drawn with seed 00012502; keys from one writer. |
