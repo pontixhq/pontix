@@ -227,6 +227,9 @@ pub enum Problem {
         /// What core passes it by keyword that the override does not take:
         /// core's own calls raise a `TypeError`.
         called_missing: Vec<String>,
+        /// For an override that breaks, whether core's logic changed too:
+        /// `Some(calls_super)`, said here instead of in its own `P403`.
+        body_changed: Option<bool>,
     },
     /// A core method the module overrides does something else: the logic it
     /// extends changed, or, without `super()`, the core code it replaces

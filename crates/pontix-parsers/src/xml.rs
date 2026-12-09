@@ -80,7 +80,8 @@ pub fn parse_xml(file: &Path, text: &str) -> XmlFile {
         too_deep: false,
     };
     let root = document.root_element();
-    if matches!(root.tag_name().name(), "odoo" | "openerp") {
+    // Odoo's `convert` takes any of these roots (`DATA_ROOTS`).
+    if matches!(root.tag_name().name(), "odoo" | "openerp" | "data") {
         reader.refs(root);
         reader.container(root, 0);
     }
@@ -552,8 +553,13 @@ impl Reader<'_> {
                     ("menuitem", "action") => add(value, RefKind::Action),
                     ("menuitem", "parent") => add(value, RefKind::Parent),
                     (_, "groups") => {
+                        let kind = if matches!(tag, "menuitem" | "template") {
+                            RefKind::Groups
+                        } else {
+                            RefKind::ViewGroups
+                        };
                         for group in value.split(',') {
-                            add(group.trim().trim_start_matches('!'), RefKind::Groups);
+                            add(group.trim().trim_start_matches(['!', '-']), kind);
                         }
                     }
                     (_, "eval") => {
@@ -1052,7 +1058,7 @@ mod tests {
             "    <menuitem id='menu_child' action='sale.action_orders'/>",
             "  </menuitem>",
             "  <template id='report_custom' inherit_id='sale.report_saleorder_document'>",
-            "    <button name='%(sale.action_view_sale_advance_payment_inv)d' type='action'/>",
+            "    <button name='%(sale.action_view_sale_advance_payment_inv)d' type='action' groups='sale.group_rating'/>",
             "  </template>",
             "  <function model='res.partner' name='_install_hook'/>",
             "</odoo>",
@@ -1076,6 +1082,7 @@ mod tests {
                 ("sale.action_orders", RefKind::Action),
                 ("sale.report_saleorder_document", RefKind::InheritId),
                 ("sale.action_view_sale_advance_payment_inv", RefKind::Action),
+                ("sale.group_rating", RefKind::ViewGroups),
             ]
         );
         let menus: Vec<&str> = file
@@ -1120,6 +1127,12 @@ mod tests {
         let file = parse_xml(Path::new("views/deep.xml"), &deep);
         assert_eq!(file.diagnostics.len(), 1);
         assert_eq!(file.diagnostics[0].kind, DiagnosticKind::XmlTooDeep);
+        assert_eq!(file.data.records.len(), 1);
+    }
+
+    #[test]
+    fn a_data_root_holds_records_as_odoo_does() {
+        let file = parse(&["<data><record id='a' model='res.partner'/></data>"]);
         assert_eq!(file.data.records.len(), 1);
     }
 

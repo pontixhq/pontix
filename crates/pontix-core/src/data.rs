@@ -117,8 +117,12 @@ pub enum RefKind {
     Ref,
     /// `ref('...')` in an `eval`.
     Eval,
-    /// A `groups` attribute.
+    /// The `groups` attribute of a `<menuitem>` or `<template>`: Odoo
+    /// looks each group up when it loads the file.
     Groups,
+    /// A `groups` attribute inside a view: Odoo only logs a warning for a
+    /// group it does not know, and hides the element from every user.
+    ViewGroups,
     /// A `<menuitem>`'s `action`, or `%(...)d` in an attribute, as a
     /// button's `name`.
     Action,
@@ -135,12 +139,20 @@ pub enum RefKind {
     ReportName,
     /// `_get_report_from_name('...')` in the module's tests.
     TestReportName,
+    /// A report rendered by reference in Python, as `_render_qweb_pdf('...')`:
+    /// its `report_name`, else its external id.
+    ReportRef,
+    /// A report rendered by reference in the module's tests.
+    TestReportRef,
 }
 
 impl RefKind {
     /// Whether the module's tests refer to the record.
     pub fn in_tests(self) -> bool {
-        matches!(self, Self::Test | Self::TestReportName)
+        matches!(
+            self,
+            Self::Test | Self::TestReportName | Self::TestReportRef
+        )
     }
 }
 

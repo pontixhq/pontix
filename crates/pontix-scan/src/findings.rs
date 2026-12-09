@@ -389,6 +389,7 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             to,
             passed_gone,
             called_missing,
+            body_changed,
         } => {
             let mut message = format!(
                 "Overridden method {model}.{method} takes ({}) in {target} core, not ({})",
@@ -409,6 +410,15 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 );
             }
             message.push('.');
+            match body_changed {
+                Some(true) => {
+                    message += " The core logic it extends changed too: check its behavior once it is fixed."
+                }
+                Some(false) => {
+                    message += " The core code it replaces changed too: the override may be an outdated copy."
+                }
+                None => {}
+            }
             Classified {
                 severity: if passed_gone.is_empty() && called_missing.is_empty() {
                     only_renamed(from, to).then_some(Severity::Info)
@@ -452,14 +462,20 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             })
         },
         Problem::RecordGone { xmlid, how } => Classified {
-            severity: how.in_tests().then_some(Severity::Warning),
+            severity: (how.in_tests() || *how == RefKind::ViewGroups).then_some(Severity::Warning),
             ..plain(
                 PtxCode::R601,
                 xmlid.clone(),
-                format!(
-                    "Record {xmlid} does not exist in {target} ({}).",
-                    ref_kind(*how)
-                ),
+                if *how == RefKind::ViewGroups {
+                    format!(
+                        "Group {xmlid} does not exist in {target} (groups= in a view): Odoo logs a warning and hides the element from every user."
+                    )
+                } else {
+                    format!(
+                        "Record {xmlid} does not exist in {target} ({}).",
+                        ref_kind(*how)
+                    )
+                },
             )
         },
         Problem::FieldParameterGone {
@@ -745,6 +761,7 @@ fn ref_kind(how: RefKind) -> &'static str {
         RefKind::Ref => "ref=",
         RefKind::Eval => "ref() in eval",
         RefKind::Groups => "groups=",
+        RefKind::ViewGroups => "groups= in a view",
         RefKind::Action => "action",
         RefKind::Parent => "menu parent",
         RefKind::InheritId => "inherited view",
@@ -752,5 +769,7 @@ fn ref_kind(how: RefKind) -> &'static str {
         RefKind::Test => "env.ref() in tests",
         RefKind::ReportName => "_get_report_from_name() in Python",
         RefKind::TestReportName => "_get_report_from_name() in tests",
+        RefKind::ReportRef => "a report rendered by name in Python",
+        RefKind::TestReportRef => "a report rendered by name in tests",
     }
 }

@@ -335,7 +335,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | Code | Severity | What it means |
 | --- | --- | --- |
 | PTX-M001 | error | A module in `depends` is gone or renamed. The suggestion names the module that likely continues it: the one that took its fields over, or the one module in the target folders that defines at least two of the same models and fields. No suggestion rather than a guess. |
-| PTX-M002 | error | The manifest version is of another series: Odoo skips the module without an error. |
+| PTX-M002 | error | The manifest version is of another series: Odoo skips the module without an error. The location is the line `version` is written on. |
 | PTX-M003 | warning | A `migrations/` folder holds scripts for versions below the target: they never run again. |
 | PTX-M004 | error | A class with an `_inherit` list and no `_name` gets another model name in 19.0. |
 | PTX-M005 | error | The manifest is not one literal expression: Odoo ignores the module. |
@@ -351,7 +351,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-F205 | warning | A core field the module declares again is gone from core: it is now a field of its own. |
 | PTX-F206 | warning | A field is declared with a parameter its field class no longer knows (`auto_join` in 19.0): Odoo ignores it, with a warning. |
 | PTX-P401 | error | A core method the module overrides with `super()` is gone. |
-| PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change; error when the override passes a dropped one to `super()` by keyword, or when core calls it with a new keyword the override does not take). |
+| PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change; error when the override passes a dropped one to `super()` by keyword, or when core calls it with a new keyword the override does not take). When such an override breaks and the core logic changed too, this finding says so, instead of a separate `PTX-P403`. |
 | PTX-P403 | warning | A core method the module overrides does something else: check the override (info when it calls `super()`). The evidence points at the definition that changed, which may be in another module than the first one of the method. When core also only renamed the parameters, this finding says so, instead of a separate `PTX-P402` info. |
 | PTX-P404 | warning | A core method the module overrides without `super()` is gone. |
 | PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone, or a `BaseModel` attribute it reads (`self._transient_max_hours` on a regular model in 19.0). Also the method a `type="object"` view button calls, on the model of the view or of the embedded view the button sits in: Odoo refuses the view. |
@@ -364,11 +364,11 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-J201 | error | An OWL template the module inherits (`t-inherit`) is gone. |
 | PTX-J202 | error | An XPath or locator of an inheriting OWL template finds nothing in the template it inherits, as the target builds it. |
 | PTX-J301 | warning | A member a `patch()` overrides is gone from the class it patches: the patch adds it, and the web client never calls it. |
-| PTX-R601 | error | A record the module refers to by external id, or a report it finds by `report_name` through `_get_report_from_name()`, is gone. |
+| PTX-R601 | error | A record the module refers to by external id, or a report it finds by `report_name` through `_get_report_from_name()` or renders by reference (`_render_qweb_pdf()`, `_render_qweb_html()`, `_render_qweb_text()`, and `_render()` or `_get_report()` on `ir.actions.report`), is gone. Warning for a group in a view's `groups=`: Odoo only logs a warning and hides the element from every user. |
 | PTX-R602 | warning | A data file loaded without demo data refers to a record only demo data creates: installing on a database without demo data fails. |
 | PTX-X301 | error | An inheriting view's XPath or locator (`<field>`, `<button name>`, ...) finds nothing in the view it inherits, as the target version makes it. |
 | PTX-X305 | error | A view of a type Odoo checks against its RelaxNG schema (search, list, graph, pivot, calendar, activity) carries an attribute the target schema no longer allows on that element, such as `<group expand>` in a search view in 19.0: Odoo refuses the view. The view's own elements and the content inheriting views add count; elements a spec only locates do not. |
-| PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. Records are found through `env.ref()`, and reports through `_get_report_from_name()` with a literal name or a name the file binds to one literal. One finding per module. |
+| PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. Records are found through `env.ref()`, and reports through `_get_report_from_name()` or rendered by reference (see `PTX-R601`), with a literal name or a name the file binds to one literal. One finding per module. |
 | PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. Info when a likely successor is found (the suggestion): the upgrade scripts usually move the data there. |
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
 | PTX-D903 | warning | A stored field changes type: its data must be converted. |

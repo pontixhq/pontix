@@ -874,10 +874,13 @@ impl Checker<'_, '_, '_, '_> {
     /// A reference to a record by external id, or to a report by its
     /// `report_name`.
     fn xmlid(&mut self, reference: &XmlRef) {
-        if !matches!(
-            reference.kind,
-            RefKind::ReportName | RefKind::TestReportName
-        ) {
+        let by_ref = matches!(reference.kind, RefKind::ReportRef | RefKind::TestReportRef);
+        if !by_ref
+            && !matches!(
+                reference.kind,
+                RefKind::ReportName | RefKind::TestReportName
+            )
+        {
             let id = qualified(self.module, &reference.xmlid);
             return self.record(reference, id.clone(), id);
         }
@@ -885,6 +888,10 @@ impl Checker<'_, '_, '_, '_> {
         // see.
         if let Some(id) = self.report(&reference.xmlid) {
             self.record(reference, id, reference.xmlid.clone());
+        } else if by_ref && reference.xmlid.contains('.') {
+            // `_get_report` takes an external id when no `report_name` matches.
+            let id = reference.xmlid.clone();
+            self.record(reference, id.clone(), id);
         }
     }
 
@@ -1377,6 +1384,7 @@ impl Checker<'_, '_, '_, '_> {
         // Renamed parameters alone, with the body changed too, are said in
         // the body's finding, not in a second one.
         let mut renamed_params = None;
+        let mut broken = false;
         if first_before.params != first_after.params {
             let takes_any = first_after
                 .params
@@ -1407,6 +1415,10 @@ impl Checker<'_, '_, '_, '_> {
             {
                 renamed_params = Some((first_before.params.clone(), first_after.params.clone()));
             } else {
+                // An override that breaks is rewritten anyway: that the core
+                // logic changed too is said with it, not apart.
+                let body = (breaks && body_changed && !generic).then_some(method.calls_super);
+                broken = body.is_some();
                 self.push(
                     &method.location,
                     Problem::OverriddenMethodParams {
@@ -1416,13 +1428,14 @@ impl Checker<'_, '_, '_, '_> {
                         to: first_after.params.clone(),
                         passed_gone,
                         called_missing,
+                        body_changed: body,
                     },
                     Since::Upgrade,
                     evidence.clone(),
                 );
             }
         }
-        if body_changed && !generic {
+        if body_changed && !generic && !broken {
             // Point at the definition that changed, not at the first one of
             // the chain, which may be the same in both versions.
             let changed = after

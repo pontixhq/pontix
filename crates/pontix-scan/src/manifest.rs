@@ -66,6 +66,10 @@ pub(crate) fn check(source: &Addons, target: &Addons, upgrading: &[ModuleName]) 
             let problem = Problem::ManifestVersion {
                 written: written.to_string(),
             };
+            let at = Location::new(
+                &module.manifest_path,
+                module.manifest.version_line.unwrap_or(NonZeroU32::MIN),
+            );
             issues.push(issue(&module.name, &at, problem, VERSION_RULE));
         }
     }

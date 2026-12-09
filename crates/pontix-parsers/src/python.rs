@@ -11,7 +11,7 @@ pub mod framework;
 mod method;
 mod module_level;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use pontix_core::{
@@ -720,6 +720,12 @@ struct EnvRefs {
     assigned: HashMap<String, Vec<String>>,
     /// Decimal precision names, as `digits="Product Price"`.
     precisions: Vec<(String, TextSize)>,
+    /// The names and attributes assigned `env['ir.actions.report']`.
+    reports: HashSet<String>,
+    /// `_render(...)` and `_get_report(...)` calls on a name or attribute,
+    /// kept when it holds `ir.actions.report`: other models render templates
+    /// with `_render` too.
+    maybe_reports: Vec<(String, Named, TextSize)>,
 }
 
 /// A record name as a call writes it.
@@ -731,7 +737,14 @@ enum Named {
 }
 
 impl EnvRefs {
-    fn resolved(self) -> impl Iterator<Item = (String, RefKind, TextSize)> {
+    fn resolved(mut self) -> impl Iterator<Item = (String, RefKind, TextSize)> {
+        let reports = std::mem::take(&mut self.reports);
+        self.found.extend(
+            self.maybe_reports
+                .drain(..)
+                .filter(|(receiver, _, _)| reports.contains(receiver))
+                .map(|(_, named, at)| (named, RefKind::ReportRef, at)),
+        );
         let assigned = self.assigned;
         self.found
             .into_iter()
@@ -758,8 +771,50 @@ fn bound_key(expr: &Expr) -> Option<String> {
     }
 }
 
+/// Whether `expr` is `env['ir.actions.report']`, maybe with `sudo()` or
+/// `with_context(...)` after it.
+fn report_model(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call(call) => match &*call.func {
+            Expr::Attribute(attribute)
+                if matches!(
+                    attribute.attr.as_str(),
+                    "sudo" | "with_context" | "with_company" | "with_user"
+                ) =>
+            {
+                report_model(&attribute.value)
+            }
+            _ => false,
+        },
+        Expr::Subscript(subscript) => {
+            matches!(&*subscript.slice, Expr::StringLiteral(model) if model.value.to_str() == "ir.actions.report")
+                && match &*subscript.value {
+                    Expr::Name(name) => name.id.as_str() == "env",
+                    Expr::Attribute(env) => env.attr.as_str() == "env",
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// The record name a call's argument writes.
+fn named(expr: &Expr) -> Option<Named> {
+    match expr {
+        Expr::StringLiteral(literal) => Some(Named::Literal(literal.value.to_str().to_string())),
+        bound => bound_key(bound).map(Named::Bound),
+    }
+}
+
 impl<'s> Visitor<'s> for EnvRefs {
     fn visit_stmt(&mut self, stmt: &'s Stmt) {
+        if let Stmt::Assign(assign) = stmt
+            && (report_model(&assign.value)
+                || bound_key(&assign.value).is_some_and(|key| self.reports.contains(&key)))
+        {
+            self.reports
+                .extend(assign.targets.iter().filter_map(bound_key));
+        }
         if let Stmt::Assign(assign) = stmt
             && let Expr::StringLiteral(literal) = &*assign.value
         {
@@ -811,6 +866,21 @@ impl<'s> Visitor<'s> for EnvRefs {
                     if let Some(key) = bound_key(bound) {
                         self.found
                             .push((Named::Bound(key), RefKind::ReportName, call.start()));
+                    }
+                }
+                // Only `ir.actions.report` has these.
+                ("_render_qweb_pdf" | "_render_qweb_html" | "_render_qweb_text", first) => {
+                    if let Some(named) = named(first) {
+                        self.found.push((named, RefKind::ReportRef, call.start()));
+                    }
+                }
+                ("_render" | "_get_report", first) => {
+                    if let Some(named) = named(first) {
+                        if report_model(&attribute.value) {
+                            self.found.push((named, RefKind::ReportRef, call.start()));
+                        } else if let Some(receiver) = bound_key(&attribute.value) {
+                            self.maybe_reports.push((receiver, named, call.start()));
+                        }
                     }
                 }
                 _ => {}
@@ -1320,6 +1390,36 @@ mod tests {
             [
                 ("report_csv.partner_csv", RefKind::ReportName, 4),
                 ("sale.report_saleorder", RefKind::ReportName, 7),
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_rendered_by_reference_are_read_on_report_records_only() {
+        let file = parse(&[
+            "class TestReport(TransactionCase):",
+            "    def setUp(self):",
+            "        self.report_name = 'mod.report_one'",
+            "        report_obj = self.env['ir.actions.report']",
+            "        report_object = report_obj",
+            "        report_object._render(self.report_name, [1], False)",
+            "        self.env['ir.actions.report'].sudo()._render_qweb_pdf('mod.action_two', [1])",
+            "        self.env['ir.qweb']._render('mod.template', {})",
+            "        view._render('mod.template2', {})",
+            "        self.anything._render_qweb_html('mod.report_three', [1])",
+        ]);
+        let refs: Vec<(&str, RefKind, u32)> = file
+            .xmlid_refs
+            .iter()
+            .map(|r| (r.xmlid.as_str(), r.kind, r.location.line.get()))
+            .collect();
+        // `ir.qweb` and other models render templates with `_render` too.
+        assert_eq!(
+            refs,
+            [
+                ("mod.action_two", RefKind::ReportRef, 7),
+                ("mod.report_three", RefKind::ReportRef, 10),
+                ("mod.report_one", RefKind::ReportRef, 6),
             ]
         );
     }

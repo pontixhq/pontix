@@ -5,6 +5,7 @@
 //! applies them.
 
 use std::fmt;
+use std::num::NonZeroU32;
 
 /// Technical name of an Odoo module: its directory name, for example
 /// `sale_stock`. Not the human-readable `name` in the manifest.
@@ -48,6 +49,8 @@ pub struct Manifest {
     pub name: Option<String>,
     /// `version`, for example `19.0.1.0.0` or the short form `1.0`.
     pub version: Option<String>,
+    /// The line `version` is written on.
+    pub version_line: Option<NonZeroU32>,
     /// `depends`, in declaration order.
     pub depends: Vec<ModuleName>,
     /// `data`: data files relative to the module directory, in load order.

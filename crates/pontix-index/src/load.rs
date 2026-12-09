@@ -120,6 +120,7 @@ pub(crate) fn load_tests(
         .map(|reference| XmlRef {
             kind: match reference.kind {
                 RefKind::ReportName => RefKind::TestReportName,
+                RefKind::ReportRef => RefKind::TestReportRef,
                 _ => RefKind::Test,
             },
             ..reference

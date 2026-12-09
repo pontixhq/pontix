@@ -41,6 +41,11 @@ pub fn parse_manifest(file: &Path, source: &str) -> ManifestFile {
                         let Some(key) = item.key.as_ref() else {
                             continue;
                         };
+                        if let Expr::StringLiteral(name) = key
+                            && name.value.to_str() == "version"
+                        {
+                            manifest.version_line = Some(source_file.location(key.start()).line);
+                        }
                         if read_key(&mut manifest, key, &item.value).is_none() {
                             let range = TextRange::new(key.start(), item.value.end());
                             out.diagnostics.push(
@@ -234,6 +239,7 @@ mod tests {
             Some(Manifest {
                 name: Some("Sale Custom".to_string()),
                 version: Some("19.0.1.0.0".to_string()),
+                version_line: std::num::NonZeroU32::new(4),
                 depends: modules(&["sale", "stock"]),
                 data: vec![
                     "security/ir.model.access.csv".to_string(),

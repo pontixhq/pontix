@@ -468,6 +468,7 @@ fn finds_each_kind_of_breakage_with_its_evidence() {
                     to: vec!["force".to_string()],
                     passed_gone: vec![],
                     called_missing: vec![],
+                    body_changed: None,
                 },
                 Since::Upgrade,
             ),
@@ -3365,6 +3366,32 @@ fn core_calling_an_override_with_a_keyword_it_lacks_is_an_error() {
         finding
             .message
             .contains("core calls it with force by keyword"),
+        "{}",
+        finding.message
+    );
+    // Its logic changing too is said in the same finding, not in a P403.
+    target.modules[1].models[0].methods[0].fingerprint += 1;
+    let found = report(&scan(
+        &source,
+        &target,
+        &[ModuleName::new("custom_sale")],
+        &[],
+    ))
+    .findings;
+    let action_confirm = |code: PtxCode| {
+        found
+            .iter()
+            .filter(|finding| {
+                finding.code == code && finding.subject == "sale.order.action_confirm"
+            })
+            .count()
+    };
+    assert_eq!(action_confirm(PtxCode::P403), 0);
+    let finding = p402(&target);
+    assert!(
+        finding.message.ends_with(
+            "The core logic it extends changed too: check its behavior once it is fixed."
+        ),
         "{}",
         finding.message
     );
