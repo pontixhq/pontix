@@ -21,6 +21,13 @@ them again.
 > covers, precision 100% (13 of 13 errors and warnings). Keys from one
 > writer only.
 
+> Blind round 10 (9 December 2026, Pontix `93c3037`, 5 modules drawn at
+> random): recall 73.3% (11 of 15 required keys), 91.7% on what Pontix
+> covers, precision 100% (13 of 13 errors and warnings), 89.5% with info
+> findings (17 of 19). Keys from one writer only. Rounds 8 to 10 together:
+> 78.7% recall (37 of 47), 100% precision on errors and warnings (42 of
+> 42), over three Pontix commits.
+
 **Read this before quoting any number below.**
 
 - **These rounds trained Pontix.** Rounds 1 to 7 were run while Pontix was
@@ -192,6 +199,28 @@ checks. To measure and limit that:
   listed and left out of recall, since counting them would reward Pontix
   for its own output.
 
+### Port by the second writer (not blind)
+
+The second person ported `sale_stock_line_customer_ref` (sale-workflow) to
+19.0 on 25 November 2026, without Pontix's output: branch
+`19.0-mig-sale_stock_line_customer_ref` of `Khaf-dev/sale-workflow`,
+commit `ccc3878`. Each change of that port is used as a key written by
+someone other than the builder who keys the blind rounds. The module is
+in the corpus used during development, so it is not blind, and it is not
+counted in any total.
+
+Pontix `93c3037`, run on the 18.0 module on 10 December 2026, reported 14
+findings. All 10 changes of the port were caught: the version, the models
+`stock.quant.package` (renamed `stock.package`, suggested with high
+confidence) and `stock.package_level` (gone) with their views and tests,
+`move_ids_without_package` in Python and in an XPath, the signature of
+`_prepare_procurement_values`, `product_uom` in tests, demo records in
+tests, and the new merge of moves by `sale_line_id`, which the port
+documents and Pontix only reports as a `PTX-P403` (info). Every error and
+warning matches a change of the port (11 of 11). One `PTX-P403` (info) on
+`stock.move.line.write` is not settled yet: 19.0 handles nested packages
+there, while the module keeps its 18.0 logic.
+
 ## Metrics
 
 | Metric | Formula |
@@ -313,6 +342,65 @@ warning and hides the fields from every user.
 Right but not in the keys: `PTX-M003` on `migrations/18.0.1.0.1`, and
 three `PTX-P403` (info) on overrides whose core body changed.
 
+### Round 10
+
+- **Pontix** `93c3037`, 9 December 2026, rebuilt from a clean clone of
+  that commit. Odoo 18.0 `e297035c02d9`, 19.0 `b558aea35c34`; the OCA
+  commits are in the lab's `validation/putaran-10/commits.csv`.
+- **Pool.** The pool of round 8 without the 17 modules of
+  `dikecualikan.json` (the exclusions of round 9, its 5 drawn modules,
+  and the modules named while batches 52 and 53 were reviewed): 269
+  modules.
+- **Draw.** Seed `00010106`, chosen by the second person:
+  `fetchmail_thread_default` (technical), `mrp_subcontracting_purchase_link`
+  (manufacturing), `stock_location_lockdown` (stock),
+  `product_template_multi_link` (e-commerce), `report_context`
+  (reporting).
+- **Keys.** Written before Pontix was run on these modules, by one of the
+  builders; their SHA-256 was recorded before the run and checked after
+  it. 16 keys: 6 required, 5 required in tests, 1 data constraint
+  (`_sql_constraints`), 3 behavior (2 of them in tests), 1 deprecation;
+  5 negative controls. No second writer.
+- **Judging.** All 19 findings were judged by the second person. Three
+  verdicts were changed, with the second person's agreement, after
+  checking the Odoo source and the OCA port: `PTX-A102` on `read_group`
+  from unsure to right (the port moves to `_read_group`), and the two
+  `PTX-R601` below from right to wrong.
+
+| Metric | Round 10 |
+| --- | --- |
+| Recall | 73.3% (11 of 15; 95% CI 48.0%–89.1%) |
+| Recall, covered only | 91.7% (11 of 12; 64.6%–98.5%) |
+| Deprecation recall | 100% (1 of 1; 20.7%–100%) |
+| Precision, errors and warnings | 100% (13 of 13; 77.2%–100%) |
+| Precision, all | 89.5% (17 of 19; 68.6%–97.1%) |
+| Negative controls | 5 of 5 not reported |
+| Key agreement | not measured (one writer) |
+
+Missed keys:
+
+| Module | Key | Why |
+| --- | --- | --- |
+| `mrp_subcontracting_purchase_link` | Tests write `product_uom` on `purchase.order.line`, now `product_uom_id` | Covered, missed: the values sit in `(0, 0, {...})` commands built by a list comprehension, which Pontix does not follow |
+| `fetchmail_thread_default` | Tests fill `test_mail`'s `MAIL_TEMPLATE` without `date=`, which 19.0's template needs: `KeyError` | Not covered: the content of a string from another module and its `format` arguments are not read |
+| `fetchmail_thread_default` | Context key `mail_create_nosubscribe` no longer keeps the author from following in `message_post`; 19.0 reads `mail_post_autofollow_author_skip` | Not covered: what context keys mean is not modeled |
+| `stock_location_lockdown` | Tests take `stock.quant.search([])[0]`, which only demo data fills: `IndexError` | Not covered: depends on database content, not on a name that is gone |
+
+Wrong findings: two `PTX-R601` (info) in demo data on
+`product.product_product_7_product_template` and
+`product.product_product_9_product_template`. Odoo creates these external
+ids itself, for the parent record of an `_inherits` model, when it loads
+`product.product_product_7` and `product.product_product_9`; Pontix does
+not know that rule.
+
+One key was reported twice: `<group expand="1" string="...">` in a
+search view gives one `PTX-X305` per attribute. The suggestion on
+`stock.move.name` (rename to `inventory_name`, low confidence) is wrong:
+the port deletes the value.
+
+Right but not in the keys: four `PTX-P403` (info) on overrides whose
+core body changed.
+
 ## Results
 
 ### Per module
@@ -422,7 +510,8 @@ this table shows none (see [Threats to validity](#threats-to-validity)).
 
 Every finding judged wrong, with its cause.
 
-No finding was judged wrong. Six findings of `crm_timesheet` (models,
+No finding of rounds 1 to 7 was judged wrong; blind round 10 has two,
+listed in [Round 10](#round-10). Six findings of `crm_timesheet` (models,
 fields and methods of `project_timesheet_time_control`) are right for the
 module as written but follow from one renamed dependency: they go away
 once `depends` names `hr_timesheet_time_control`, which `PTX-M001`
@@ -508,9 +597,11 @@ each round and count the results.
   their result is recorded, give the figure to quote.
 - **Chosen modules.** Rounds 1 to 7 were picked by hand; the seeded draw
   starts with round 8.
-- **One writer in rounds 8 and 9.** The second writer did not key these
+- **One writer in rounds 8 to 10.** The second writer did not key these
   rounds, so their keys come from a builder of Pontix only and no key
-  agreement is measured for them.
+  agreement is measured for them. One port written by the second person
+  without Pontix agrees with it, but that module is not blind (see
+  [Port by the second writer](#port-by-the-second-writer-not-blind)).
 - **OCA modules are not client modules.** Client code may use patterns
   OCA code avoids, and the reverse.
 - **OCA's port is taken as the reference.** A port can miss a required
@@ -532,3 +623,5 @@ each round and count the results.
 | 2026-12-07 | `1d7186a` | 29 | 90.6% (116 of 128) | 100% (180 of 180) | First run of this protocol; rounds 1 to 7, also used during development. |
 | 2026-12-08 | `a1a7c67` | 5 | 77.8% (14 of 18) | 100% (16 of 16) | Blind round 8, drawn with seed 20261208; keys from one writer. |
 | 2026-12-09 | `dac5a90` | 5 | 85.7% (12 of 14) | 100% (13 of 13) | Blind round 9, drawn with seed 00012502; keys from one writer. |
+| 2026-12-09 | `93c3037` | 5 | 73.3% (11 of 15) | 100% (13 of 13) | Blind round 10, drawn with seed 00010106; keys from one writer. |
+| 2026-12-10 | `93c3037` | 1 | 100% (10 of 10) | 100% (11 of 11) | Port written by the second writer without Pontix; not blind, not counted. |
