@@ -315,7 +315,7 @@ pub struct Xmlid<'a> {
 /// updates it; the first declaration is kept as where the record comes from.
 /// `_update_xmlids` calls in data files declare ids too, and so does a record
 /// of an `_inherits` model for the parent record it creates
-/// (`product_product_7_product_template`). A record is demo only while no
+/// (`product_product_7_product_template`) when it is first declared. A record is demo only while no
 /// data file declares it.
 pub fn xmlids<'a>(installation: &Installation<'a>) -> BTreeMap<String, Xmlid<'a>> {
     let mut found = BTreeMap::new();
@@ -366,7 +366,15 @@ pub fn xmlids<'a>(installation: &Installation<'a>) -> BTreeMap<String, Xmlid<'a>
                     continue;
                 };
                 let id = qualified(&module.name, id);
-                for delegation in delegations.get(&record.model).into_iter().flatten() {
+                // Only the record's first declaration creates it; a later one
+                // updates it, and Odoo names no parent record on an update.
+                let creates = !found.contains_key(&id);
+                for delegation in delegations
+                    .get(&record.model)
+                    .into_iter()
+                    .flatten()
+                    .filter(|_| creates)
+                {
                     if record
                         .fields
                         .iter()

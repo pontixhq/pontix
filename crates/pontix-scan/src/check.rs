@@ -118,11 +118,20 @@ impl Side<'_, '_> {
     }
 }
 
-/// Each attribute an element and those it holds carry, with the element's
-/// tag and location.
-fn given(element: &Element, found: &mut Vec<(String, String, Location)>) {
-    for (name, _) in &element.attributes {
-        found.push((element.tag.clone(), name.clone(), element.location.clone()));
+/// Each element of `element`'s tree that carries attributes: its tag, the
+/// attributes' names and its location. One entry per element, since two
+/// elements can share a line.
+fn given(element: &Element, found: &mut Vec<(String, Vec<String>, Location)>) {
+    if !element.attributes.is_empty() {
+        found.push((
+            element.tag.clone(),
+            element
+                .attributes
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
+            element.location.clone(),
+        ));
     }
     for child in &element.children {
         given(child, found);
@@ -675,7 +684,7 @@ impl Checker<'_, '_, '_, '_> {
                         if let Some(name) = attribute.attribute("name") {
                             found.push((
                                 target.tag.as_str().to_string(),
-                                name.to_string(),
+                                vec![name.to_string()],
                                 attribute.location.clone(),
                             ));
                         }
@@ -805,56 +814,49 @@ impl Checker<'_, '_, '_, '_> {
         }
     }
 
-    /// Reports each (element, attribute, where) the target schema of the
+    /// Reports, once per element, the attributes the target schema of the
     /// view type no longer allows and the source one did.
-    fn schema_attributes(&mut self, view_type: &str, found: &[(String, String, Location)]) {
+    fn schema_attributes(&mut self, view_type: &str, found: &[(String, Vec<String>, Location)]) {
         let (Some(source), Some(target)) = (
             self.versions.source.schemas.get(view_type),
             self.versions.target.schemas.get(view_type),
         ) else {
             return;
         };
-        // `found` lists the attributes of one element together: one issue
-        // per element, with the first gone attribute's evidence.
-        let mut gone: Vec<(&String, &Location, Vec<String>, Evidence)> = Vec::new();
-        for (element, attribute, at) in found {
+        for (element, attributes, at) in found {
             let (Some(before), Some(after)) =
                 (source.elements.get(element), target.elements.get(element))
             else {
                 continue;
             };
-            let Some(allowed) = before.attributes.get(attribute) else {
+            if after.any {
+                continue;
+            }
+            // Allowed in the source and not in the target, in written order.
+            let gone: Vec<(&String, &Location)> = attributes
+                .iter()
+                .filter(|attribute| !after.attributes.contains_key(*attribute))
+                .filter_map(|attribute| Some((attribute, before.attributes.get(attribute)?)))
+                .collect();
+            let Some(&(_, allowed)) = gone.first() else {
                 continue;
             };
-            if after.any || after.attributes.contains_key(attribute) {
-                continue;
-            }
-            match gone.last_mut() {
-                Some((tag, place, attributes, _)) if *tag == element && *place == at => {
-                    attributes.push(attribute.clone());
-                }
-                _ => gone.push((
-                    element,
-                    at,
-                    vec![attribute.clone()],
-                    Evidence {
-                        before: Some(allowed.clone()),
-                        after: Some(after.location.clone()),
-                        rule: None,
-                    },
-                )),
-            }
-        }
-        for (element, at, attributes, evidence) in gone {
             self.push(
                 at,
                 Problem::ViewAttributeGone {
                     view_type: view_type.to_string(),
                     element: element.clone(),
-                    attributes,
+                    attributes: gone
+                        .iter()
+                        .map(|(attribute, _)| (*attribute).clone())
+                        .collect(),
                 },
                 Since::Upgrade,
-                evidence,
+                Evidence {
+                    before: Some(allowed.clone()),
+                    after: Some(after.location.clone()),
+                    rule: None,
+                },
             );
         }
     }

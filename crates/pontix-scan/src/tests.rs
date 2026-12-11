@@ -1760,8 +1760,6 @@ fn xpaths_and_locators_that_find_nothing_in_the_target_view_are_errors() {
 
 #[test]
 fn attributes_the_target_view_schema_no_longer_allows_are_errors() {
-    use pontix_core::PtxCode;
-
     let xml = |file: &str, body: &str| {
         let parsed = pontix_parsers::parse_xml(file.as_ref(), &format!("<odoo>{body}</odoo>"));
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
@@ -1843,18 +1841,25 @@ fn attributes_the_target_view_schema_no_longer_allows_are_errors() {
         .collect();
     // The removed `expand` and the `group` the second spec only locates are
     // not the view's own.
-    let group = || {
-        (
-            "group".to_string(),
-            vec!["expand".to_string(), "string".to_string()],
-        )
+    // One issue per element, although all of them are on one line: the
+    // view's own group, the group the XPath adds, the attribute set.
+    let group = |attributes: &[&str]| {
+        let attributes = attributes.iter().map(|a| a.to_string()).collect();
+        ("group".to_string(), attributes)
     };
-    assert_eq!(gone, [group(), group()]);
+    assert_eq!(
+        gone,
+        [
+            group(&["expand", "string"]),
+            group(&["expand"]),
+            group(&["string"])
+        ]
+    );
     let finding = report(&scan)
         .findings
         .into_iter()
-        .find(|finding| finding.code == PtxCode::X305)
-        .expect("an X305 finding");
+        .find(|finding| finding.subject == "search group expand string")
+        .expect("the X305 finding of the view's own group");
     assert_eq!(finding.severity, Severity::Error);
     assert_eq!(
         finding.message,
@@ -3563,16 +3568,16 @@ fn records_of_inherits_models_name_their_parent_record() {
             field: FieldName::new("partner_id"),
         }];
         // Odoo names the partner it creates for `order_new`; `order_linked`
-        // sets its partner, so no partner is created for it.
+        // sets its partner, so no partner is created for it, and neither
+        // for `order_twice`, whose second declaration only updates it.
+        let partner = |line| vec![(FieldName::new("partner_id"), at(DATA, line))];
         sale.data = vec![data(
             DATA,
             vec![
                 record("order_new", vec![], 2),
-                record(
-                    "order_linked",
-                    vec![(FieldName::new("partner_id"), at(DATA, 4))],
-                    3,
-                ),
+                record("order_linked", partner(4), 3),
+                record("order_twice", partner(6), 5),
+                record("order_twice", vec![], 7),
             ],
             vec![],
         )];
@@ -3581,12 +3586,21 @@ fn records_of_inherits_models_name_their_parent_record() {
             .iter_mut()
             .find(|module| module.name.as_str() == "custom_sale")
             .expect("the custom module");
+        // An update of the dependency's record names no parent either.
+        let update = pontix_core::Record {
+            id: Some("sale.order_linked".to_string()),
+            model: name("sale.order"),
+            fields: Vec::new(),
+            view: None,
+            location: at(MINE, 2),
+        };
         custom.data = vec![data(
             MINE,
-            vec![],
+            vec![update],
             vec![
                 reference(MINE, "sale.order_new_res_partner", RefKind::Ref, 4),
                 reference(MINE, "sale.order_linked_res_partner", RefKind::Ref, 5),
+                reference(MINE, "sale.order_twice_res_partner", RefKind::Ref, 6),
             ],
         )];
     }
@@ -3599,5 +3613,11 @@ fn records_of_inherits_models_name_their_parent_record() {
             _ => None,
         })
         .collect();
-    assert_eq!(gone, ["sale.order_linked_res_partner"]);
+    assert_eq!(
+        gone,
+        [
+            "sale.order_linked_res_partner",
+            "sale.order_twice_res_partner"
+        ]
+    );
 }
