@@ -264,14 +264,14 @@ pub enum Problem {
     },
     /// A view of a type Odoo checks against a RelaxNG schema carries an
     /// attribute the target's schema no longer allows on that element:
-    /// Odoo refuses the view.
+    /// Odoo refuses the view. One issue per element, for all its attributes.
     ViewAttributeGone {
         /// The view type: `search`, `list`, ...
         view_type: String,
         /// The element's tag.
         element: String,
-        /// The attribute.
-        attribute: String,
+        /// The attributes no longer allowed, in the order they are written.
+        attributes: Vec<String>,
     },
     /// A web client module the module imports is gone: the module's code
     /// does not load.

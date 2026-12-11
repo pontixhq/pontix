@@ -1367,11 +1367,13 @@ pub(super) fn field_domain(
         .collect()
 }
 
-/// The elements of a list or tuple literal; nothing for anything else.
+/// The elements of a list or tuple literal, or the element a list
+/// comprehension builds; nothing for anything else.
 fn elements(expr: &Expr) -> Vec<&Expr> {
     match expr {
         Expr::List(list) => list.elts.iter().collect(),
         Expr::Tuple(tuple) => tuple.elts.iter().collect(),
+        Expr::ListComp(comp) => vec![&comp.elt],
         _ => Vec::new(),
     }
 }
@@ -1875,6 +1877,7 @@ mod tests {
             "        lines.filtered(lambda l: l.result_package_id)",
             "        self.env['sale.order'].create({'order_line': [Command.create({'product_uom': 1}), (0, 0, {'tax_id': []})]})",
             "        self.read(['state', 'note'])",
+            "        self.env['purchase.order'].create({'order_line': [(0, 0, {'product_uom': p}) for p in packs]})",
             "        self.env.user.company_id",
             "        self.env.ref('base.main_company').partner_id",
         ]);
@@ -1893,8 +1896,11 @@ mod tests {
                 "sale.order:order_line.tax_id vals 8",
                 "self:state string 9",
                 "self:note string 9",
-                "res.users:company_id attr 10",
-                "ref(base.main_company):partner_id attr 11",
+                "purchase.order: attr 10",
+                "purchase.order:order_line vals 10",
+                "purchase.order:order_line.product_uom vals 10",
+                "res.users:company_id attr 11",
+                "ref(base.main_company):partner_id attr 12",
             ]
         );
     }

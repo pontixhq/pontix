@@ -501,13 +501,19 @@ fn classify(issue: &Issue, target: &str) -> Classified {
         Problem::ViewAttributeGone {
             view_type,
             element,
-            attribute,
+            attributes,
         } => plain(
             PtxCode::X305,
-            format!("{view_type} {element} {attribute}"),
-            format!(
-                "<{element} {attribute}> is no longer allowed in a {view_type} view by the {target} view schema: Odoo refuses the view and the module does not install."
-            ),
+            format!("{view_type} {element} {}", attributes.join(" ")),
+            match attributes.as_slice() {
+                [attribute] => format!(
+                    "<{element} {attribute}> is no longer allowed in a {view_type} view by the {target} view schema: Odoo refuses the view and the module does not install."
+                ),
+                _ => format!(
+                    "Attributes {} of <{element}> are no longer allowed in a {view_type} view by the {target} view schema: Odoo refuses the view and the module does not install.",
+                    attributes.join(", ")
+                ),
+            },
         ),
         Problem::DemoRecordInData { xmlid } => plain(
             PtxCode::R602,

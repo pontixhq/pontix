@@ -364,10 +364,10 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-J201 | error | An OWL template the module inherits (`t-inherit`) is gone. |
 | PTX-J202 | error | An XPath or locator of an inheriting OWL template finds nothing in the template it inherits, as the target builds it. |
 | PTX-J301 | warning | A member a `patch()` overrides is gone from the class it patches: the patch adds it, and the web client never calls it. |
-| PTX-R601 | error | A record the module refers to by external id, or a report it finds by `report_name` through `_get_report_from_name()` or renders by reference (`_render_qweb_pdf()`, `_render_qweb_html()`, `_render_qweb_text()`, `_render()` or `_get_report()` on `ir.actions.report`: by `report_name`, else by external id), is gone. On a receiver Pontix cannot tell is a report, a record from `env.ref()` included, the three `_render_qweb_*` methods count only when the name matches a report's `report_name`, and `_render()` not at all. Warning for a group in a view's `groups=`: Odoo only logs a warning and hides the element from every user. |
+| PTX-R601 | error | A record the module refers to by external id, or a report it finds by `report_name` through `_get_report_from_name()` or renders by reference (`_render_qweb_pdf()`, `_render_qweb_html()`, `_render_qweb_text()`, `_render()` or `_get_report()` on `ir.actions.report`: by `report_name`, else by external id), is gone. On a receiver Pontix cannot tell is a report, a record from `env.ref()` included, the three `_render_qweb_*` methods count only when the name matches a report's `report_name`, and `_render()` not at all. Warning for a group in a view's `groups=`: Odoo only logs a warning and hides the element from every user. The parent record Odoo creates for a record of an `_inherits` model counts as there, by the id Odoo gives it (`product.product_product_7_product_template`), unless the record sets the link field itself. |
 | PTX-R602 | warning | A data file loaded without demo data refers to a record only demo data creates: installing on a database without demo data fails. |
 | PTX-X301 | error | An inheriting view's XPath or locator (`<field>`, `<button name>`, ...) finds nothing in the view it inherits, as the target version makes it. |
-| PTX-X305 | error | A view of a type Odoo checks against its RelaxNG schema (search, list, graph, pivot, calendar, activity) carries an attribute the target schema no longer allows on that element, such as `<group expand>` in a search view in 19.0: Odoo refuses the view. The view's own elements and the content inheriting views add count; elements a spec only locates do not. |
+| PTX-X305 | error | A view of a type Odoo checks against its RelaxNG schema (search, list, graph, pivot, calendar, activity) carries an attribute the target schema no longer allows on that element, such as `<group expand>` in a search view in 19.0: Odoo refuses the view. One finding per element, naming every attribute that is gone. The view's own elements and the content inheriting views add count; elements a spec only locates do not. |
 | PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. Records are found through `env.ref()`, and reports through `_get_report_from_name()` or rendered by reference (see `PTX-R601`), with a literal name or a name the file binds to one literal. One finding per module. |
 | PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. Info when a likely successor is found (the suggestion): the upgrade scripts usually move the data there. |
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
@@ -387,7 +387,8 @@ The severity is the one a finding gets when the upgrade causes it.
   which 19.0 no longer reads.
 - **Python code** in methods and tests: fields and models reached through
   `self`, `self.env[...]`, `env.ref(...)`, `Form(...)`, comprehensions and
-  local variables, and through what a method returns
+  local variables (values written in a list comprehension, such as
+  `[(0, 0, {...}) for p in products]`, included), and through what a method returns
   (`seller = product._select_seller()`, a test helper returning
   `Form(...).save()`). A model's method is looked up on the records' model,
   in Odoo and in every module that overrides it: Pontix follows its result

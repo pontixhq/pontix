@@ -814,6 +814,9 @@ impl Checker<'_, '_, '_, '_> {
         ) else {
             return;
         };
+        // `found` lists the attributes of one element together: one issue
+        // per element, with the first gone attribute's evidence.
+        let mut gone: Vec<(&String, &Location, Vec<String>, Evidence)> = Vec::new();
         for (element, attribute, at) in found {
             let (Some(before), Some(after)) =
                 (source.elements.get(element), target.elements.get(element))
@@ -826,19 +829,32 @@ impl Checker<'_, '_, '_, '_> {
             if after.any || after.attributes.contains_key(attribute) {
                 continue;
             }
+            match gone.last_mut() {
+                Some((tag, place, attributes, _)) if *tag == element && *place == at => {
+                    attributes.push(attribute.clone());
+                }
+                _ => gone.push((
+                    element,
+                    at,
+                    vec![attribute.clone()],
+                    Evidence {
+                        before: Some(allowed.clone()),
+                        after: Some(after.location.clone()),
+                        rule: None,
+                    },
+                )),
+            }
+        }
+        for (element, at, attributes, evidence) in gone {
             self.push(
                 at,
                 Problem::ViewAttributeGone {
                     view_type: view_type.to_string(),
                     element: element.clone(),
-                    attribute: attribute.clone(),
+                    attributes,
                 },
                 Since::Upgrade,
-                Evidence {
-                    before: Some(allowed.clone()),
-                    after: Some(after.location.clone()),
-                    rule: None,
-                },
+                evidence,
             );
         }
     }

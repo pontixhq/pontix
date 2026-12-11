@@ -11,8 +11,8 @@ use crate::Installation;
 use pontix_core::resolve::model_name;
 use pontix_core::storage::{self, Storage};
 use pontix_core::{
-    FieldAttrs, FieldName, FieldType, Location, MethodDef, ModelBase, ModelName, ModuleName, View,
-    Written,
+    Delegation, FieldAttrs, FieldName, FieldType, Location, MethodDef, ModelBase, ModelName,
+    ModuleName, View, Written,
 };
 
 /// A model as a whole in one version: everything its class definitions
@@ -313,10 +313,23 @@ pub struct Xmlid<'a> {
 /// and field (`field_sale_order__name`) a module declares. A module that
 /// writes another module's record, as `<record id="sale.view_order_form">`,
 /// updates it; the first declaration is kept as where the record comes from.
-/// `_update_xmlids` calls in data files declare ids too. A record is demo
-/// only while no data file declares it.
+/// `_update_xmlids` calls in data files declare ids too, and so does a record
+/// of an `_inherits` model for the parent record it creates
+/// (`product_product_7_product_template`). A record is demo only while no
+/// data file declares it.
 pub fn xmlids<'a>(installation: &Installation<'a>) -> BTreeMap<String, Xmlid<'a>> {
     let mut found = BTreeMap::new();
+    // `_inherits` of each model: a record loaded without its parent link
+    // gets `<id>_<parent model>` for the parent record Odoo creates.
+    let mut delegations: BTreeMap<ModelName, Vec<&Delegation>> = BTreeMap::new();
+    for module in &installation.modules {
+        for def in &module.models {
+            delegations
+                .entry(model_name(def, installation.version).into_owned())
+                .or_default()
+                .extend(&def.inherits);
+        }
+    }
     for &module in &installation.modules {
         for def in &module.models {
             let model = model_name(def, installation.version);
@@ -352,8 +365,30 @@ pub fn xmlids<'a>(installation: &Installation<'a>) -> BTreeMap<String, Xmlid<'a>
                 let Some(id) = &record.id else {
                     continue;
                 };
+                let id = qualified(&module.name, id);
+                for delegation in delegations.get(&record.model).into_iter().flatten() {
+                    if record
+                        .fields
+                        .iter()
+                        .any(|(field, _)| *field == delegation.field)
+                    {
+                        continue;
+                    }
+                    found
+                        .entry(format!(
+                            "{id}_{}",
+                            delegation.parent.as_str().replace('.', "_")
+                        ))
+                        .and_modify(|found: &mut Xmlid| found.demo &= in_demo)
+                        .or_insert_with(|| Xmlid {
+                            model: Some(delegation.parent.clone()),
+                            location: record.location.clone(),
+                            view: None,
+                            demo: in_demo,
+                        });
+                }
                 found
-                    .entry(qualified(&module.name, id))
+                    .entry(id)
                     .and_modify(|found: &mut Xmlid| found.demo &= in_demo)
                     .or_insert_with(|| Xmlid {
                         model: Some(record.model.clone()),

@@ -1826,33 +1826,30 @@ fn attributes_the_target_view_schema_no_longer_allows_are_errors() {
         custom.data = vec![mine.clone()];
     }
     let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
-    let gone: Vec<(String, String)> = scan
+    let gone: Vec<(String, Vec<String>)> = scan
         .issues
         .iter()
         .filter_map(|issue| match &issue.problem {
             Problem::ViewAttributeGone {
                 view_type,
                 element,
-                attribute,
+                attributes,
             } => {
                 assert_eq!(view_type, "search");
-                Some((element.clone(), attribute.clone()))
+                Some((element.clone(), attributes.clone()))
             }
             _ => None,
         })
         .collect();
     // The removed `expand` and the `group` the second spec only locates are
     // not the view's own.
-    let pair = |element: &str, attribute: &str| (element.to_string(), attribute.to_string());
-    assert_eq!(
-        gone,
-        [
-            pair("group", "expand"),
-            pair("group", "string"),
-            pair("group", "expand"),
-            pair("group", "string"),
-        ]
-    );
+    let group = || {
+        (
+            "group".to_string(),
+            vec!["expand".to_string(), "string".to_string()],
+        )
+    };
+    assert_eq!(gone, [group(), group()]);
     let finding = report(&scan)
         .findings
         .into_iter()
@@ -1861,7 +1858,7 @@ fn attributes_the_target_view_schema_no_longer_allows_are_errors() {
     assert_eq!(finding.severity, Severity::Error);
     assert_eq!(
         finding.message,
-        "<group expand> is no longer allowed in a search view by the 19.0 view schema: Odoo refuses the view and the module does not install."
+        "Attributes expand, string of <group> are no longer allowed in a search view by the 19.0 view schema: Odoo refuses the view and the module does not install."
     );
     let pontix_core::Basis::Core(basis) = &finding.basis else {
         panic!("a core basis: {:?}", finding.basis);
@@ -3536,4 +3533,71 @@ fn records_a_framework_function_returns_are_followed() {
             if model.as_str() == "res.partner" && field.as_str() == "fax"),
         "{found:?}"
     );
+}
+
+#[test]
+fn records_of_inherits_models_name_their_parent_record() {
+    const DATA: &str = "sale/data/sale_data.xml";
+    const MINE: &str = "custom_sale/data/data.xml";
+    let record = |id: &str, fields: Vec<(FieldName, Location)>, line| pontix_core::Record {
+        id: Some(id.to_string()),
+        model: name("sale.order"),
+        fields,
+        view: None,
+        location: at(DATA, line),
+    };
+    let (mut source, mut target) = (source(), target());
+    for addons in [&mut source, &mut target] {
+        let sale = &mut addons.modules[1];
+        let order = sale
+            .models
+            .iter_mut()
+            .find(|def| {
+                def.name
+                    .as_ref()
+                    .is_some_and(|n| n.as_str() == "sale.order")
+            })
+            .expect("sale.order");
+        order.inherits = vec![pontix_core::Delegation {
+            parent: name("res.partner"),
+            field: FieldName::new("partner_id"),
+        }];
+        // Odoo names the partner it creates for `order_new`; `order_linked`
+        // sets its partner, so no partner is created for it.
+        sale.data = vec![data(
+            DATA,
+            vec![
+                record("order_new", vec![], 2),
+                record(
+                    "order_linked",
+                    vec![(FieldName::new("partner_id"), at(DATA, 4))],
+                    3,
+                ),
+            ],
+            vec![],
+        )];
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.data = vec![data(
+            MINE,
+            vec![],
+            vec![
+                reference(MINE, "sale.order_new_res_partner", RefKind::Ref, 4),
+                reference(MINE, "sale.order_linked_res_partner", RefKind::Ref, 5),
+            ],
+        )];
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
+    let gone: Vec<&str> = scan
+        .issues
+        .iter()
+        .filter_map(|issue| match &issue.problem {
+            Problem::RecordGone { xmlid, .. } => Some(xmlid.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(gone, ["sale.order_linked_res_partner"]);
 }
