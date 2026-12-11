@@ -233,9 +233,10 @@ sale_mrp_bom
   on one finding); `evidence:` where Odoo declares it in each version
   (`[18.0]` / `[19.0]` mark paths in the Odoo or dependency source), or the
   Odoo rule it comes from; and, when Pontix can tell, a `suggestion` with
-  its confidence (`high`, `medium`, `low`). `low` is a hint, not a rename:
-  a name with a word added (`name` and `inventory_name`) or the only field
-  of the same shape left. A field with only a `low` hint stays `PTX-F201`
+  its confidence (`high`, `medium`, `low`). `low` is a hint, not a rename,
+  and the text report words it so (`possible rename: ... (low confidence,
+  check it)`): a name with a word added (`name` and `inventory_name`) or
+  the only field of the same shape left. A field with only a `low` hint stays `PTX-F201`
   (gone); `PTX-F202` (probably renamed) needs `high` or `medium`.
 - **Severity**: `ERROR` breaks install, loading or a code path;
   `WARN` needs a look and may break; `INFO` is worth knowing. A problem

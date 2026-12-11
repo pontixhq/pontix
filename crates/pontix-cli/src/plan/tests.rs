@@ -114,6 +114,22 @@ fn reports_findings_as_text_with_relative_paths() {
 }
 
 #[test]
+fn low_suggestions_read_as_hints() {
+    let suggestion = |confidence| pontix_core::Suggestion {
+        rename_to: "stock.move.inventory_name".to_string(),
+        confidence,
+    };
+    assert_eq!(
+        crate::output::suggestion_text(&suggestion(pontix_core::Confidence::Low)),
+        "possible rename: stock.move.inventory_name (low confidence, check it)"
+    );
+    assert_eq!(
+        crate::output::suggestion_text(&suggestion(pontix_core::Confidence::High)),
+        "suggestion: stock.move.inventory_name (high)"
+    );
+}
+
+#[test]
 fn core_data_alone_never_fails_the_run() {
     let finding = |module: &str, severity| Finding {
         code: pontix_core::PtxCode::D901,

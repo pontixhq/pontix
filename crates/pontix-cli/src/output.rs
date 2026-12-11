@@ -5,7 +5,9 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use pontix_core::{Basis, Category, Finding, Location, ModuleName, OdooVersion, Severity};
+use pontix_core::{
+    Basis, Category, Confidence, Finding, Location, ModuleName, OdooVersion, Severity, Suggestion,
+};
 
 use crate::CoreData;
 use pontix_scan::Report;
@@ -350,12 +352,23 @@ fn finding_text(out: &mut String, finding: &Finding, roots: &Roots<'_>, paint: &
     };
     let _ = writeln!(out, "         evidence: {basis}");
     if let Some(suggestion) = &finding.suggestion {
-        let _ = writeln!(
-            out,
-            "         suggestion: {} ({})",
+        let _ = writeln!(out, "         {}", suggestion_text(suggestion));
+    }
+}
+
+/// A suggestion as the text report shows it. A `low` one is a hint, which
+/// readers took for a rename when it was worded like the others.
+pub(crate) fn suggestion_text(suggestion: &Suggestion) -> String {
+    match suggestion.confidence {
+        Confidence::Low => format!(
+            "possible rename: {} (low confidence, check it)",
+            suggestion.rename_to
+        ),
+        confidence => format!(
+            "suggestion: {} ({})",
             suggestion.rename_to,
-            format!("{:?}", suggestion.confidence).to_lowercase()
-        );
+            format!("{confidence:?}").to_lowercase()
+        ),
     }
 }
 
