@@ -38,16 +38,47 @@ pub struct Report {
     pub not_covered: &'static [&'static str],
 }
 
+/// What to do instead of a model that is gone, where the target replaced it
+/// in a way its name alone does not say.
+fn model_note(target: OdooVersion, model: &str) -> Option<&'static str> {
+    match (target, model) {
+        // 20.0, odoo/addons/base/models/ir_access.py: one row per group and
+        // model, with the operations it allows and an optional domain; core
+        // modules ship security/ir.access.csv (upgrade_code/19.4-00-ir-access.py).
+        (OdooVersion::V20, "ir.model.access" | "ir.rule") => Some(
+            "20.0 replaces ir.model.access and ir.rule with ir.access: one row per group and model in security/ir.access.csv (id,name,model_id,group_id/id,operation,domain), where operation lists the letters c, r, u, d it allows and domain holds what was a record rule.",
+        ),
+        _ => None,
+    }
+}
+
+/// What to use instead of a framework name that is gone, or how the module
+/// reaches it, where the name alone does not say.
+fn api_note(target: OdooVersion, api: &str) -> Option<&'static str> {
+    if let Some(member) = api.strip_prefix("odoo.orm.registry.Registry.") {
+        return Some(match (target, member) {
+            // 20.0: odoo/orm/environments.py, Transaction.invalidate_ormcache
+            // (upgrade_code/19.4-00-ormcache-on-transaction.py).
+            (OdooVersion::V20, "clear_cache") => {
+                "Reached through env.registry or a model's pool; 20.0 clears caches with env.transaction.invalidate_ormcache(cache_name)."
+            }
+            _ => "Reached through env.registry or a model's pool.",
+        });
+    }
+    None
+}
+
 /// Groups the issues of a scan into findings.
 pub fn report(scan: &Scan) -> Report {
-    let target = scan.changes.target.series();
+    let version = scan.changes.target;
+    let target = version.series();
     let mut grouped: BTreeMap<(ModuleName, Severity, PtxCode, String), Finding> = BTreeMap::new();
     let mut demo: BTreeMap<ModuleName, BTreeSet<&str>> = BTreeMap::new();
     for issue in &scan.issues {
         if let Problem::DemoRecord { xmlid } = &issue.problem {
             demo.entry(issue.module.clone()).or_default().insert(xmlid);
         }
-        let classified = classify(issue, target);
+        let classified = classify(issue, version);
         let severity = match issue.since {
             Since::Before => Severity::Info,
             Since::Upgrade => classified.severity.unwrap_or(classified.code.severity()),
@@ -109,7 +140,8 @@ struct Classified {
     suggestion: Option<Suggestion>,
 }
 
-fn classify(issue: &Issue, target: &str) -> Classified {
+fn classify(issue: &Issue, version: OdooVersion) -> Classified {
+    let target = version.series();
     let plain = |code, subject: String, message: String| Classified {
         code,
         severity: None,
@@ -163,7 +195,13 @@ fn classify(issue: &Issue, target: &str) -> Classified {
             ..plain(
                 PtxCode::A101,
                 api.clone(),
-                format!("{api} does not exist in {target} ({}).", api_use(how)),
+                format!(
+                    "{api} does not exist in {target} ({}).{}",
+                    api_use(how),
+                    api_note(version, api)
+                        .map(|note| format!(" {note}"))
+                        .unwrap_or_default()
+                ),
             )
         },
         Problem::ApiDeprecated { api, how } => plain(
@@ -302,8 +340,11 @@ fn classify(issue: &Issue, target: &str) -> Classified {
                 },
                 model.to_string(),
                 format!(
-                    "Model {model} does not exist in {target} ({}).",
-                    model_use(how)
+                    "Model {model} does not exist in {target} ({}).{}",
+                    model_use(how),
+                    model_note(version, model.as_str())
+                        .map(|note| format!(" {note}"))
+                        .unwrap_or_default()
                 ),
             )
         },
@@ -777,5 +818,52 @@ fn ref_kind(how: RefKind) -> &'static str {
         RefKind::TestReportName => "a report found by report_name in tests",
         RefKind::ReportRef => "a report rendered by name in Python",
         RefKind::TestReportRef => "a report rendered by name in tests",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pontix_core::{Location, ModelName};
+
+    use super::*;
+    use crate::Evidence;
+
+    #[test]
+    fn names_gone_in_20_say_what_replaces_them() {
+        let gone = |model: &str| Issue {
+            module: ModuleName::new("custom"),
+            at: Location::new(
+                "custom/security/ir.model.access.csv",
+                std::num::NonZeroU32::MIN,
+            ),
+            problem: Problem::ModelGone {
+                model: ModelName::new(model),
+                how: ModelUse::Record,
+                renamed: None,
+            },
+            since: Since::Upgrade,
+            evidence: Evidence::default(),
+        };
+        let message = |model, version| classify(&gone(model), version).message;
+        assert!(message("ir.model.access", OdooVersion::V20).contains("security/ir.access.csv"));
+        assert!(
+            message("ir.rule", OdooVersion::V20).contains("domain holds what was a record rule")
+        );
+        let registry = Issue {
+            problem: Problem::ApiGone {
+                api: "odoo.orm.registry.Registry.clear_cache".to_string(),
+                how: ApiUse::Attribute,
+            },
+            ..gone("ir.rule")
+        };
+        assert!(
+            classify(&registry, OdooVersion::V20).message.ends_with(
+                "20.0 clears caches with env.transaction.invalidate_ormcache(cache_name)."
+            )
+        );
+        assert_eq!(
+            message("ir.model.access", OdooVersion::V19),
+            "Model ir.model.access does not exist in 19.0 (model of a record in a data file)."
+        );
     }
 }

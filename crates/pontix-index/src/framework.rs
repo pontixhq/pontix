@@ -34,6 +34,10 @@ pub struct Framework {
     /// The field classes by name: `Field` and its subclasses, in
     /// `odoo.fields`, or in `odoo.orm.fields*` since 19.0.
     fields: BTreeMap<String, FrameworkClass>,
+    /// Attributes framework files set on a module they import, by module and
+    /// attribute: `odoo.Command`, which `odoo/init.py` sets on the `odoo`
+    /// namespace package since 19.0.
+    sets: BTreeMap<(String, String), Location>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,8 +80,9 @@ impl Framework {
         self.modules.is_empty()
     }
 
-    /// Looks up a dotted name: a module such as `odoo.osv.expression`, or a
-    /// name in one, such as `odoo.tools.ormcache_context`.
+    /// Looks up a dotted name: a module such as `odoo.osv.expression`, a
+    /// name in one, such as `odoo.tools.ormcache_context`, or a member of a
+    /// class defined in one, such as `odoo.orm.registry.Registry.clear_cache`.
     pub fn lookup(&self, dotted: &str) -> Lookup {
         if let Some(package) = self.modules.get(dotted) {
             return Lookup::Found(Api {
@@ -91,10 +96,15 @@ impl Framework {
             return Lookup::Missing;
         };
         if self.modules.contains_key(parent) {
-            self.name(parent, name, 0)
-        } else {
-            Lookup::Unknown
+            return self.name(parent, name, 0);
         }
+        if let Some((module, class)) = parent.rsplit_once('.')
+            && let Some(package) = self.modules.get(module)
+            && let Some(class) = package.file.classes.iter().rev().find(|c| c.name == class)
+        {
+            return member(package, class, name);
+        }
+        Lookup::Unknown
     }
 
     /// A key of the server configuration, `odoo.tools.config`, as
@@ -240,7 +250,10 @@ impl Framework {
                 return Lookup::Found(api);
             }
         }
-        if package.namespace || package.file.dynamic || !package.file.parsed {
+        if package.namespace {
+            return namespace_name(&self.sets, module, name);
+        }
+        if package.file.dynamic || !package.file.parsed {
             return Lookup::Unknown;
         }
         if package
@@ -272,6 +285,12 @@ pub fn framework(core: &Path) -> Framework {
         .map(|class| (class.name.clone(), class.clone()))
         .collect();
     out.fields = fields;
+    out.sets = out
+        .modules
+        .values()
+        .flat_map(|package| &package.file.sets)
+        .map(|(module, attribute, at)| ((module.clone(), attribute.clone()), at.clone()))
+        .collect();
     let base_model = out
         .modules
         .values()
@@ -384,6 +403,65 @@ fn outside(module: &str, binding: &Binding) -> Lookup {
     })
 }
 
+/// A name of a namespace package that is not one of its submodules: there
+/// when a framework file sets it on the package, as `odoo/init.py` sets
+/// `odoo.Command`, and missing otherwise. Addons extend `odoo.addons` at run
+/// time, so a name under it stays unknown.
+fn namespace_name(sets: &BTreeMap<(String, String), Location>, module: &str, name: &str) -> Lookup {
+    if let Some(at) = sets.get(&(module.to_string(), name.to_string())) {
+        return Lookup::Found(Api {
+            location: at.clone(),
+            deprecated: None,
+            module: false,
+            returns: None,
+        });
+    }
+    if module == "odoo.addons" || module.starts_with("odoo.addons.") {
+        Lookup::Unknown
+    } else {
+        Lookup::Missing
+    }
+}
+
+/// A member of a class defined in a framework file. Missing only when no
+/// base can hold it: a base defined or imported from Odoo may, and so may a
+/// class `__getattr__`, so the member is then unknown. Bases from the
+/// standard library, such as `Mapping`, are not looked into.
+fn member(package: &Package, class: &FrameworkClass, name: &str) -> Lookup {
+    if let Some(found) = class
+        .members
+        .iter()
+        .rev()
+        .find(|member| member.name == name)
+    {
+        return Lookup::Found(Api {
+            location: found.location.clone(),
+            deprecated: found.deprecated.clone(),
+            module: false,
+            returns: None,
+        });
+    }
+    if class
+        .members
+        .iter()
+        .any(|member| member.name == "__getattr__")
+    {
+        return Lookup::Unknown;
+    }
+    let from_odoo = |base: &String| {
+        package.file.classes.iter().any(|other| &other.name == base)
+            || package.file.bindings.iter().any(|binding| {
+                &binding.name == base
+                    && matches!(&binding.kind, BindingKind::From { module, .. } if module == "odoo" || module.starts_with("odoo.") || module.starts_with('.'))
+            })
+    };
+    if class.bases.iter().any(from_odoo) {
+        Lookup::Unknown
+    } else {
+        Lookup::Missing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,6 +496,11 @@ mod tests {
             "odoo/orm/models.py",
             "class BaseModel:\n    def read_group(self):\n        \"\"\"Deprecated - use _read_group\"\"\"\n    def search(self): pass\n",
         );
+        write(
+            root,
+            "odoo/orm/registry.py",
+            "from collections.abc import Mapping\nfrom .models import BaseModel\nclass Registry(Mapping):\n    def cursor(self): pass\nclass Child(BaseModel):\n    pass\n",
+        );
         write(root, "odoo/addons/base/__init__.py", "x = 1\n");
         dir
     }
@@ -436,8 +519,27 @@ mod tests {
         assert_eq!(found("odoo.tools.float_round"), Some(false));
         assert_eq!(found("odoo.tools.cache"), Some(false));
         assert_eq!(found("odoo.tools.gone"), None);
-        // A namespace package may get attributes at run time.
-        assert_eq!(framework.lookup("odoo.Command"), Lookup::Unknown);
+        // A namespace package has the attributes framework files set on it,
+        // and the names of its submodules; addons extend `odoo.addons`.
+        assert!(matches!(
+            framework.lookup("odoo.Command"),
+            Lookup::Found(api) if api.location.file.ends_with("odoo/init.py")
+        ));
+        assert_eq!(framework.lookup("odoo.osv"), Lookup::Missing);
+        // A class member: there when the class body defines it; missing when
+        // no base can hold it, and unknown when an Odoo base may.
+        assert!(matches!(
+            framework.lookup("odoo.orm.registry.Registry.cursor"),
+            Lookup::Found(api) if !api.module
+        ));
+        assert_eq!(
+            framework.lookup("odoo.orm.registry.Registry.clear_cache"),
+            Lookup::Missing
+        );
+        assert_eq!(
+            framework.lookup("odoo.orm.registry.Child.search"),
+            Lookup::Unknown
+        );
         assert_eq!(framework.lookup("odoo.tools.ormcache.x"), Lookup::Unknown);
         assert_eq!(framework.lookup("odoo.addons.base"), Lookup::Unknown);
         // What a framework module imports from outside Odoo is there, as

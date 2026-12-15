@@ -242,8 +242,10 @@ impl Checker<'_, '_, '_, '_> {
                     let problem = Problem::ApiDeprecated { api: prefix, how };
                     return self.push(at, problem, Since::Upgrade, evidence);
                 }
-                // Attributes of a class or a function are not followed.
-                Lookup::Found(after) if after.module && before.module => continue,
+                // A module, or a class whose members the framework declares,
+                // is followed: the next part is reported only when the source
+                // knows it. Anything else ends at an unknown lookup.
+                Lookup::Found(after) if after.module == before.module => continue,
                 Lookup::Found(_) | Lookup::Unknown => return,
             };
             let evidence = Evidence {

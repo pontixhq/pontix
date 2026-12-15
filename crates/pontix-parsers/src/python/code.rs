@@ -67,6 +67,12 @@ const RECORD_CALLBACKS: [&str; 3] = ["filtered", "mapped", "sorted"];
 /// Record attributes that are not fields.
 const NOT_FIELDS: [&str; 2] = ["env", "ids"];
 
+/// The class of `env.registry` and of a model's `pool`.
+// shortcut: the 19.0 and 20.0 module; in 18.0 the class is
+// `odoo.modules.registry.Registry`, so the check skips it there (the name is
+// unknown in the source), upgrade when an 18.0 change to it matters.
+const REGISTRY: &str = "odoo.orm.registry.Registry";
+
 /// Attributes of the environment that are records.
 const ENV_RECORDS: [(&str, &str); 3] = [
     ("companies", "res.company"),
@@ -815,6 +821,9 @@ impl<'a, 's> Code<'a, 's> {
                 if attr == "env" {
                     return Some(Ty::Env);
                 }
+                if attr == "pool" {
+                    return Some(Ty::Framework(REGISTRY.to_string()));
+                }
                 if attr == "_origin" {
                     return Some(Ty::Records(root, path));
                 }
@@ -826,6 +835,7 @@ impl<'a, 's> Code<'a, 's> {
                 path.push(attr.to_string());
                 Some(Ty::Records(root, path))
             }
+            Ty::Env if attr == "registry" => Some(Ty::Framework(REGISTRY.to_string())),
             Ty::Env => ENV_RECORDS
                 .iter()
                 .find(|(name, _)| *name == attr)
@@ -1793,6 +1803,32 @@ mod tests {
 
     fn other_refs(lines: &[&str]) -> Vec<String> {
         show(&parse_python(Path::new("tests/test_x.py"), &lines.join("\n")).code_refs)
+    }
+
+    #[test]
+    fn the_registry_is_the_framework_registry_class() {
+        let file = parse_python(
+            Path::new("models/x.py"),
+            &[
+                "from odoo import models",
+                "class Partner(models.Model):",
+                "    _inherit = 'res.partner'",
+                "    def x(self):",
+                "        self.env.registry.clear_cache()",
+                "        self.pool.cursor()",
+            ]
+            .join("\n"),
+        );
+        let names: Vec<&str> = file.models[0].methods[0]
+            .code_refs
+            .iter()
+            .filter_map(|found| match &found.root {
+                CodeRoot::Framework(name) if found.how == CodeUse::Attribute => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(names.contains(&"odoo.orm.registry.Registry.clear_cache"));
+        assert!(names.contains(&"odoo.orm.registry.Registry.cursor"));
     }
 
     #[test]

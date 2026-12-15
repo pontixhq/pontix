@@ -39,6 +39,10 @@ pub struct FrameworkFile {
     /// For `odoo.tools.config` only: the keys of the server configuration
     /// it declares, with where, in source order.
     pub config_keys: Vec<ConfigKey>,
+    /// Attributes it sets at module level on a module it imports, as
+    /// `odoo.Command = Command` after `import odoo`: the module in full, the
+    /// attribute and where.
+    pub sets: Vec<(String, String, Location)>,
 }
 
 /// A name a module binds.
@@ -176,6 +180,27 @@ impl Reader<'_> {
                     for target in &assign.targets {
                         for name in names(target) {
                             self.def(&name, None, stmt, out);
+                        }
+                        if let Expr::Attribute(attribute) = target
+                            && let Expr::Name(base) = &*attribute.value
+                            && let Some(module) =
+                                out.bindings
+                                    .iter()
+                                    .rev()
+                                    .find_map(|binding| match &binding.kind {
+                                        BindingKind::Module { module }
+                                            if binding.name == base.id.as_str() =>
+                                        {
+                                            Some(module.clone())
+                                        }
+                                        _ => None,
+                                    })
+                        {
+                            out.sets.push((
+                                module,
+                                attribute.attr.to_string(),
+                                self.source.location(stmt.start()),
+                            ));
                         }
                     }
                 }
