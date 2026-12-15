@@ -6,7 +6,10 @@ upgrade breaks, with the place in Odoo's source that shows it. It reads
 code only: it never imports or runs module code, connects to a database,
 or downloads anything.
 
-Supported upgrade: **Odoo 18.0 → 19.0**.
+Supported upgrades: **Odoo 18.0 → 19.0**, and **19.0 → 20.0** as a
+preview: its findings come from the same checks, run on the 20.0 source,
+but no blind validation round has measured them yet
+([validation](validation.md)).
 
 - [What you need](#what-you-need)
 - [Running a plan](#running-a-plan)
@@ -484,8 +487,11 @@ Pontix is before 1.0: what may change, and what stays.
 
 ## Known limitations
 
-- **One upgrade step**: 18.0 → 19.0 only. Several steps (17.0 → 19.0) and
-  20.0 are not supported yet.
+- **One upgrade step at a time**: 18.0 → 19.0 or 19.0 → 20.0. Several
+  steps (18.0 → 20.0) are not supported yet.
+- **19.0 → 20.0 is a preview.** Not reported yet: `registry.clear_cache()`
+  (gone in 20.0), the hooks OWL 3 moved out of `@odoo/owl` and the template
+  directives it changed (`t-esc`, components' variables without `this.`).
 - **Not checked yet** (also listed in every report):
   - What web client code does beyond its imports, patches and ORM calls:
     the fields it reads from records (`record.data`), services, component

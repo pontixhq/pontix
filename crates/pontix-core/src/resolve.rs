@@ -27,8 +27,8 @@ pub fn model_name(def: &ModelDef, version: OdooVersion) -> Cow<'_, ModelName> {
         return Cow::Borrowed(name);
     }
     match (version, &def.inherit) {
-        // Both versions: a string `_inherit` is the default `_name`.
-        (OdooVersion::V18 | OdooVersion::V19, Inherit::Single(parent)) => Cow::Borrowed(parent),
+        // Every version: a string `_inherit` is the default `_name`.
+        (_, Inherit::Single(parent)) => Cow::Borrowed(parent),
         // 18.0, odoo/models.py, MetaModel.__new__:
         //   attrs['_name'] = inherit[0] if len(inherit) == 1 else name
         (OdooVersion::V18, Inherit::List(parents)) => match parents.as_slice() {
@@ -36,9 +36,10 @@ pub fn model_name(def: &ModelDef, version: OdooVersion) -> Cow<'_, ModelName> {
             _ => Cow::Owned(ModelName::new(def.class_name.as_str())),
         },
         (OdooVersion::V18, Inherit::Absent) => Cow::Owned(ModelName::new(def.class_name.as_str())),
-        // 19.0, odoo/orm/models.py:241-248: only a string `_inherit` becomes
-        // `_name`; otherwise the name is derived from the class name.
-        (OdooVersion::V19, Inherit::List(_) | Inherit::Absent) => {
+        // 19.0, odoo/orm/models.py:241-248 (20.0: 263-270): only a string
+        // `_inherit` becomes `_name`; otherwise the name is derived from the
+        // class name.
+        (OdooVersion::V19 | OdooVersion::V20, Inherit::List(_) | Inherit::Absent) => {
             Cow::Owned(ModelName::new(name_from_class(&def.class_name)))
         }
     }

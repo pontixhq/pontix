@@ -770,7 +770,7 @@ fn contextual_values(expr: &Expr, found: &mut Vec<String>) {
 }
 
 /// Names the evaluation context of a view expression provides, from Odoo's
-/// `IGNORED_IN_EXPRESSION` (the same in 18.0 and 19.0).
+/// `IGNORED_IN_EXPRESSION` (the same in 18.0, 19.0 and 20.0).
 const IGNORED_IN_EXPRESSION: [&str; 22] = [
     "True",
     "False",

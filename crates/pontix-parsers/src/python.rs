@@ -30,7 +30,15 @@ use crate::source::SourceFile;
 
 /// Classes from `odoo.models` that make a subclass an Odoo model. Core uses
 /// `BaseModel` directly too, for example in `hr_skills` reports (Odoo 19).
-const MODEL_BASES: [&str; 4] = ["Model", "AbstractModel", "TransientModel", "BaseModel"];
+/// `CachedModel` is a regular model with a cache, new in 20.0
+/// (`odoo/orm/models_cached.py`: `class CachedModel(Model)`).
+const MODEL_BASES: [&str; 5] = [
+    "Model",
+    "AbstractModel",
+    "TransientModel",
+    "BaseModel",
+    "CachedModel",
+];
 
 /// Class attributes that define a model's identity and inheritance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -621,7 +629,7 @@ impl Reader<'_> {
                     _ => continue,
                 };
                 return match name {
-                    "Model" => ModelBase::Model,
+                    "Model" | "CachedModel" => ModelBase::Model,
                     "TransientModel" => ModelBase::Transient,
                     _ => ModelBase::Abstract,
                 };
@@ -1336,9 +1344,11 @@ mod tests {
             "class E(Model): pass",
             "class F(models.Model, SomeMixin): pass",
             "class G(models.BaseModel): pass",
+            "class H(models.CachedModel): pass",
         ]);
         let classes: Vec<&str> = file.models.iter().map(|m| m.class_name.as_str()).collect();
-        assert_eq!(classes, ["A", "B", "C", "D", "E", "F", "G"]);
+        assert_eq!(classes, ["A", "B", "C", "D", "E", "F", "G", "H"]);
+        assert_eq!(file.models[7].base, ModelBase::Model);
     }
 
     #[test]

@@ -12,6 +12,8 @@ pub enum OdooVersion {
     V18,
     /// Odoo 19.0.
     V19,
+    /// Odoo 20.0.
+    V20,
 }
 
 impl OdooVersion {
@@ -23,6 +25,7 @@ impl OdooVersion {
         match major {
             "18" => Some(Self::V18),
             "19" => Some(Self::V19),
+            "20" => Some(Self::V20),
             _ => None,
         }
     }
@@ -33,6 +36,7 @@ impl OdooVersion {
         match (major, minor) {
             (18, 0) => Some(Self::V18),
             (19, 0) => Some(Self::V19),
+            (20, 0) => Some(Self::V20),
             _ => None,
         }
     }
@@ -41,26 +45,29 @@ impl OdooVersion {
     pub fn next(self) -> Option<Self> {
         match self {
             Self::V18 => Some(Self::V19),
-            Self::V19 => None,
+            Self::V19 => Some(Self::V20),
+            Self::V20 => None,
         }
     }
 
     /// Whether a new database gets demo data unless told otherwise. Odoo 19
-    /// replaced `--without-demo` with `--with-demo`, off by default.
+    /// replaced `--without-demo` with `--with-demo`, off by default; 20.0
+    /// keeps it (`odoo/tools/config.py:261`).
     pub fn demo_by_default(self) -> bool {
         match self {
             Self::V18 => true,
-            Self::V19 => false,
+            Self::V19 | Self::V20 => false,
         }
     }
 
     /// Whether the ORM normalizes a condition before it calls a field's
     /// `search=` method: `'='` arrives as `'in'`, `'!='` as `'not in'`, and a
-    /// boolean condition as `'in'`/`'not in'` `[True]`. New in Odoo 19.
+    /// boolean condition as `'in'`/`'not in'` `[True]`. New in Odoo 19, kept
+    /// in 20.0 (`odoo/orm/domains.py`, `_optimize_field_search_method`).
     pub fn normalizes_search_operators(self) -> bool {
         match self {
             Self::V18 => false,
-            Self::V19 => true,
+            Self::V19 | Self::V20 => true,
         }
     }
 
@@ -69,34 +76,36 @@ impl OdooVersion {
         match self {
             Self::V18 => "18.0",
             Self::V19 => "19.0",
+            Self::V20 => "20.0",
         }
     }
 
     /// Manifest file names this version looks for in a module directory, in
     /// the order it tries them (`MANIFEST_NAMES`). Odoo 19 dropped
-    /// `__openerp__.py`.
+    /// `__openerp__.py` (20.0: `odoo/modules/module.py:57`).
     pub fn manifest_file_names(self) -> &'static [&'static str] {
         match self {
             Self::V18 => &["__manifest__.py", "__openerp__.py"],
-            Self::V19 => &["__manifest__.py"],
+            Self::V19 | Self::V20 => &["__manifest__.py"],
         }
     }
 
     /// Whether an empty `depends` means `['base']` (every module but `base`
-    /// itself). Odoo 19 added this rule to `_load_manifest`.
+    /// itself). Odoo 19 added this rule to `_load_manifest` (20.0:
+    /// `odoo/modules/module.py:472-475`).
     pub fn empty_depends_means_base(self) -> bool {
         match self {
             Self::V18 => false,
-            Self::V19 => true,
+            Self::V19 | Self::V20 => true,
         }
     }
 
     /// Whether a `test_` module loads right after its deepest dependency
-    /// instead of in name order (`ModuleNode.order_name`, Odoo 19).
+    /// instead of in name order (`ModuleNode.order_name`, Odoo 19 and 20).
     pub fn test_modules_follow_dependency(self) -> bool {
         match self {
             Self::V18 => false,
-            Self::V19 => true,
+            Self::V19 | Self::V20 => true,
         }
     }
 
@@ -105,8 +114,8 @@ impl OdooVersion {
     ///
     /// Odoo 18 prefixes anything not already in the series and then requires
     /// `x.y` or `x.y.z` after the prefix, so another series is invalid. Odoo 19
-    /// accepts two to five integer parts and prefixes only short versions, so
-    /// another series stays as written and fails [`Self::is_own_series`].
+    /// and 20 accept two to five integer parts and prefix only short versions,
+    /// so another series stays as written and fails [`Self::is_own_series`].
     pub fn adapt_module_version(self, written: &str) -> Option<String> {
         let series = self.series();
         match self {
@@ -122,7 +131,7 @@ impl OdooVersion {
                         .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
                 well_formed.then_some(adapted)
             }
-            Self::V19 => {
+            Self::V19 | Self::V20 => {
                 let parts: Vec<&str> = written.split('.').collect();
                 if !(2..=5).contains(&parts.len()) || !parts.iter().all(|part| is_python_int(part))
                 {
@@ -171,7 +180,8 @@ mod tests {
         assert_eq!(OdooVersion::from_release(19, 0), Some(OdooVersion::V19));
         assert_eq!(OdooVersion::from_release(18, 2), None);
         assert_eq!(OdooVersion::V18.next(), Some(OdooVersion::V19));
-        assert_eq!(OdooVersion::V19.next(), None);
+        assert_eq!(OdooVersion::V19.next(), Some(OdooVersion::V20));
+        assert_eq!(OdooVersion::V20.next(), None);
     }
 
     #[test]

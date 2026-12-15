@@ -102,7 +102,7 @@ pub(crate) enum FailOn {
 
 fn version(written: &str) -> Result<OdooVersion, String> {
     OdooVersion::parse(written)
-        .ok_or_else(|| format!("Pontix does not know Odoo {written}; it knows 18.0 and 19.0"))
+        .ok_or_else(|| format!("Pontix does not know Odoo {written}; it knows 18.0, 19.0 and 20.0"))
 }
 
 /// A folder or file given on the command line. A leading `~` stands for
