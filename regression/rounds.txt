@@ -1,0 +1,12 @@
+# name repo/module ... (the modules a run analyzes together)
+r1 timesheet/hr_timesheet_sheet account-financial-tools/account_check_deposit manufacture/mrp_lot_number_propagation
+r2 pos/pos_edit_order_line contract/product_contract pos/pos_partner_birthdate
+r3 project/project_key crm/crm_phonecall stock-logistics-warehouse/stock_move_location
+r4 bank-payment/account_payment_order e-commerce/website_sale_product_minimal_price manufacture/quality_control_oca crm/crm_claim product-attribute/product_set
+r5 account-financial-tools/account_asset_management website/website_form_require_legal manufacture/mrp_multi_level contract/contract_line_successor pos/pos_product_display_default_code
+r6 bank-payment/account_banking_mandate reporting-engine/report_csv mis-builder/mis_builder_budget crm/crm_lead_to_task stock-logistics-warehouse/stock_secondary_unit
+r7 account-financial-tools/account_move_name_sequence account-payment/account_payment_return account-financial-reporting/account_tax_balance multi-company/purchase_sale_inter_company timesheet/crm_timesheet
+r8 manufacture/mrp_multi_level_estimate project/project_version reporting-engine/report_xlsx_helper social/social_media_base stock-logistics-warehouse/stock_quant_reservation_info
+r9 project/project_task_default_stage queue/queue_job_subscribe reporting-engine/report_qweb_parameter stock-logistics-warehouse/stock_lot_condition e-commerce/website_sale_b2x_alt_price
+r10 social/fetchmail_thread_default manufacture/mrp_subcontracting_purchase_link e-commerce/product_template_multi_link reporting-engine/report_context stock-logistics-warehouse/stock_location_lockdown
+port sale-workflow/sale_stock_line_customer_ref

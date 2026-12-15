@@ -1,0 +1,29 @@
+name: Regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  regression:
+    name: regression (blind rounds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v6
+        with:
+          path: ~/regression-sources
+          key: regression-sources-${{ hashFiles('regression/sources.txt') }}
+      - run: cargo build --release --locked
+      - run: bash regression/run.sh target/release/pontix ~/regression-sources
