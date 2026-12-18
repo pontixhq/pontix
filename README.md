@@ -117,6 +117,24 @@ No finding is not the same as safe: test the upgrade on a copy of the database.
 version. How to read every part of the report, and the JSON form for tools and
 AI agents, is in [docs/usage.md](docs/usage.md#reading-the-text-report).
 
+## What it checks
+
+Odoo's guide to [upgrading a customized database](https://www.odoo.com/documentation/master/developer/howtos/upgrade_custom_db.html)
+lists what usually keeps custom modules from installing on the new version.
+Pontix looks for each of these before you install:
+
+| Odoo's list | Pontix |
+|---|---|
+| Invalid module dependencies | `PTX-M001`, and a manifest of another series (`PTX-M002`) |
+| Syntax changes: assets, OWL updates, `attrs` | OWL imports, templates and components (`PTX-J101` to `PTX-J302`). Asset declarations are not checked yet; `attrs` went away before 18.0, the first version Pontix reads |
+| Standard fields, models and views gone or renamed | `PTX-F201`, `PTX-F202`, `PTX-M101`, `PTX-M102`, `PTX-R601` |
+| XPaths that moved or were removed from views | `PTX-X301`, and `PTX-J202` for OWL templates |
+| Methods renamed or removed | `PTX-P401` to `PTX-P404`, `PTX-A101` |
+
+It also reports what installs but behaves differently, such as values Odoo
+no longer reads and data at risk. Every code is in
+[docs/usage.md](docs/usage.md#ptx-codes).
+
 ## Stability
 
 Pontix is before 1.0. Exit codes (0, 1, 2) stay as they are, and the JSON

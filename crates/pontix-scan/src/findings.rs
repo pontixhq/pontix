@@ -55,6 +55,12 @@ fn model_note(target: OdooVersion, model: &str) -> Option<&'static str> {
 /// What to use instead of a framework name that is gone, or how the module
 /// reaches it, where the name alone does not say.
 fn api_note(target: OdooVersion, api: &str) -> Option<&'static str> {
+    // 20.0: odoo/orm/environments.py, Environment.website.
+    if (target, api) == (OdooVersion::V20, "website.get_current_website") {
+        return Some(
+            "20.0 gives the current website as self.env.website, from the website_id of the context.",
+        );
+    }
     // 20.0: odoo/addons/test_lint/tests/test_model_attributes.py,
     // DEPRECATED_MODEL_ATTRIBUTES.
     if (target, api) == (OdooVersion::V20, "BaseModel._table_query") {
@@ -924,6 +930,18 @@ mod tests {
             classify(&registry, OdooVersion::V20).message.ends_with(
                 "20.0 clears caches with env.transaction.invalidate_ormcache(cache_name)."
             )
+        );
+        let website = Issue {
+            problem: Problem::ApiGone {
+                api: "website.get_current_website".to_string(),
+                how: ApiUse::Call(ModelName::new("website")),
+            },
+            ..gone("ir.rule")
+        };
+        assert!(
+            classify(&website, OdooVersion::V20)
+                .message
+                .contains("self.env.website")
         );
         assert_eq!(
             message("ir.model.access", OdooVersion::V19),
