@@ -22,6 +22,21 @@ pub struct DataFile {
     pub reports: Vec<Report>,
     /// Decimal precisions (`decimal.precision` records) and their names.
     pub precisions: Vec<Precision>,
+    /// The Python of server actions, scheduled actions and automations
+    /// (`ir.actions.server`, `ir.cron`, `base.automation` records).
+    pub server_code: Vec<ServerCode>,
+}
+
+/// The `code` of a record that runs Python, such as a server action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerCode {
+    /// Its `model_id` as written: `model_sale_order` for one of this module,
+    /// `sale.model_sale_order` for one of another. `None` when not given.
+    pub model: Option<String>,
+    /// The code as written, the indentation of the XML included.
+    pub code: String,
+    /// Where the code starts: the line its first line is on.
+    pub location: Location,
 }
 
 /// A decimal precision a data file declares, such as `Product Price`.

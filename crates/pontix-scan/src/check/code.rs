@@ -6,9 +6,13 @@
 //! in the version upgraded from. Anything else may be a Python attribute
 //! Pontix cannot see, and is left alone.
 
-use pontix_core::{CodeRef, CodeRoot, CodeUse, FieldName, Location, ModelName, Records, Returned};
+use pontix_core::{
+    CodeRef, CodeRoot, CodeUse, FieldName, Location, ModelName, ModuleName, Records, Returned,
+    ServerCode,
+};
 use pontix_index::registry::{Xmlid, qualified};
 use pontix_index::{Lookup, Module};
+use pontix_parsers::parse_python;
 
 use super::{Checker, find_method_in, method_defs};
 
@@ -27,6 +31,68 @@ impl Checker<'_, '_, '_, '_> {
         for found in &module.test_refs {
             self.code_ref(None, found, true);
         }
+        for (_, data) in &module.data {
+            for server in &data.server_code {
+                self.server_code(&module.name, server);
+            }
+        }
+    }
+
+    /// The code of a server action, scheduled action or automation: read as
+    /// a method in which `model`, `record` and `records` are records of its
+    /// `model_id`, and `env` the environment, as Odoo's evaluation context
+    /// gives them (`ir.actions.server._get_eval_context`).
+    fn server_code(&mut self, module: &ModuleName, server: &ServerCode) {
+        // Lines before the code in the method read below.
+        const HEADER: u32 = 8;
+        let Some(model) = server
+            .model
+            .as_deref()
+            .and_then(|written| self.server_model(module, written))
+        else {
+            return;
+        };
+        let lines: Vec<&str> = server.code.lines().collect();
+        let indent = lines
+            .iter()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.len() - line.trim_start().len())
+            .min()
+            .unwrap_or(0);
+        let body: Vec<String> = lines
+            .iter()
+            .map(|line| format!("        {}", line.get(indent..).unwrap_or("").trim_end()))
+            .collect();
+        let source = format!(
+            "from odoo import models\nclass ServerAction(models.AbstractModel):\n    _name = 'pontix.server.action'\n    def run(self):\n        env = self.env\n        model = self.env[{model:?}]\n        record = model\n        records = model\n{}\n",
+            body.join("\n"),
+            model = model.as_str(),
+        );
+        let parsed = parse_python(&server.location.file, &source);
+        let refs = parsed
+            .models
+            .iter()
+            .flat_map(|def| &def.methods)
+            .flat_map(|method| &method.code_refs);
+        for found in refs {
+            let mut found = found.clone();
+            let line = found.location.line.get().saturating_sub(HEADER + 1);
+            found.location.line = server.location.line.saturating_add(line);
+            self.code_ref(None, &found, false);
+        }
+    }
+
+    /// The model a server action's `model_id` names, `model_sale_order` for
+    /// `sale.order`: Odoo makes that id from the model's name, dots replaced.
+    fn server_model(&self, module: &ModuleName, written: &str) -> Option<ModelName> {
+        let id = qualified(module, written);
+        let stem = id.split_once('.')?.1.strip_prefix("model_")?;
+        self.versions
+            .source
+            .models
+            .keys()
+            .find(|model| model.as_str().replace('.', "_") == stem)
+            .cloned()
     }
 
     /// One reference. `own` is the model whose method it is in, for

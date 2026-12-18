@@ -809,6 +809,7 @@ fn data(
             xmlids: Vec::new(),
             reports: Vec::new(),
             precisions: Vec::new(),
+            server_code: Vec::new(),
         },
     )
 }
@@ -2175,6 +2176,11 @@ fn fields_a_report_template_reads_are_followed_from_the_report_model() {
          </template>\
          <template id='report_order_document'><div class='page'><span t-field='doc.partner_id'/></div></template>",
     );
+    let xml = |file: &str, body: &str| {
+        let parsed = pontix_parsers::parse_xml(file.as_ref(), &format!("<odoo>{body}</odoo>"));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        (PathBuf::from(file), parsed.data)
+    };
     let mine = xml(
         "custom_sale/report.xml",
         "<template id='report_order_document' inherit_id='sale.report_order_document'>\
@@ -3620,4 +3626,127 @@ fn records_of_inherits_models_name_their_parent_record() {
             "sale.order_twice_res_partner"
         ]
     );
+}
+
+#[test]
+fn server_action_code_is_checked_as_records_of_its_model() {
+    const MINE: &str = "custom_sale/data/actions.xml";
+    let mut source = source();
+    let mut target = target();
+    for addons in [&mut source, &mut target] {
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        let mut file = data(MINE, vec![], vec![]);
+        file.1.server_code = vec![
+            pontix_core::ServerCode {
+                model: Some("base.model_res_partner".to_string()),
+                code:
+                    "\n        for partner in records:\n            partner.write({'fax': '1'})\n"
+                        .to_string(),
+                location: at(MINE, 6),
+            },
+            // A model Pontix cannot tell: its code is left alone.
+            pontix_core::ServerCode {
+                model: Some("model_unknown".to_string()),
+                code: "records.write({'fax': '1'})".to_string(),
+                location: at(MINE, 12),
+            },
+        ];
+        custom.data = vec![file];
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
+    let lines: Vec<u32> = scan
+        .issues
+        .iter()
+        .filter(|issue| issue.at.file.as_path() == std::path::Path::new(MINE))
+        .map(|issue| issue.at.line.get())
+        .collect();
+    assert_eq!(lines, [8]);
+}
+
+#[test]
+fn qweb_directives_the_target_no_longer_compiles_are_reported() {
+    let file = "base/models/ir_qweb.py";
+    let directives = |names: &[&str]| {
+        model(
+            file,
+            "ir.qweb",
+            Inherit::Absent,
+            vec![],
+            names
+                .iter()
+                .enumerate()
+                .map(|(n, name)| method(file, name, &["self"], 1, 10 + n as u32))
+                .collect(),
+        )
+    };
+    let xml = |file: &str, body: &str| {
+        let parsed = pontix_parsers::parse_xml(file.as_ref(), &format!("<odoo>{body}</odoo>"));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        (PathBuf::from(file), parsed.data)
+    };
+    let mine = xml(
+        "custom_sale/report.xml",
+        "<template id='report_mine'>\n<div t-foreach='docs' t-as='doc'>\n<span t-esc='doc.name'/>\n<span t-out='doc.ref' t-esc='x'/>\n</div>\n</template>\n\
+         <template id='report_more' inherit_id='sale.report_saleorder'>\n\
+         <span t-esc='doc.name' position='attributes'>\n<attribute name='t-esc'>doc.ref</attribute>\n<attribute name='t-raw'/>\n</span>\n\
+         <xpath expr=\"//span[@t-esc='doc.ref']\" position='after'>\n<b t-esc='doc.note'/>\n</xpath>\n\
+         </template>\n\
+         <record id='view_kanban' model='ir.ui.view'><field name='model'>sale.order</field><field name='arch' type='xml'>\
+         <kanban><templates><t t-name='card'><span t-esc='record.name.value'/></t></templates></kanban>\
+         </field></record>",
+    );
+    let theirs = xml(
+        "sale/report.xml",
+        "<template id='report_saleorder'><span t-esc='doc.name'/></template>",
+    );
+    let (mut source, mut target) = (source(), target());
+    for (addons, methods) in [
+        (
+            &mut source,
+            &[
+                "_compile_directive_esc",
+                "_compile_directive_raw",
+                "_compile_directive_out",
+                "_compile_directive_foreach",
+            ][..],
+        ),
+        (
+            &mut target,
+            &["_compile_directive_out", "_compile_directive_foreach"][..],
+        ),
+    ] {
+        addons.modules[0].models.push(directives(methods));
+        addons.modules[1].data = vec![theirs.clone()];
+        addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module")
+            .data = vec![mine.clone()];
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
+    let mut gone: Vec<(String, u32)> = scan
+        .issues
+        .iter()
+        .filter_map(|issue| match &issue.problem {
+            Problem::QwebDirectiveGone { directive } => {
+                assert_eq!(
+                    issue.evidence.before.as_ref().map(|at| at.line.get()),
+                    Some(10)
+                );
+                Some((directive.clone(), issue.at.line.get()))
+            }
+            _ => None,
+        })
+        .collect();
+    gone.sort();
+    // t-as has no method of its own, and t-out and t-foreach are still
+    // compiled. The locator's t-esc only matches, removing t-raw is fine, and
+    // the web client renders the kanban view, not ir.qweb.
+    let esc = |line| ("esc".to_string(), line);
+    assert_eq!(gone, [esc(3), esc(4), esc(9), esc(13)]);
 }

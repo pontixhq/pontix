@@ -262,6 +262,13 @@ pub enum Problem {
         /// Whether it is an `<xpath>`.
         xpath: bool,
     },
+    /// A view or template uses a QWeb directive (`t-esc`) whose
+    /// `_compile_directive_*` method the source's `ir.qweb` has and the
+    /// target's does not: Odoo logs it as unknown and renders nothing.
+    QwebDirectiveGone {
+        /// The directive without `t-`: `esc`.
+        directive: String,
+    },
     /// A view of a type Odoo checks against a RelaxNG schema carries an
     /// attribute the target's schema no longer allows on that element:
     /// Odoo refuses the view. One issue per element, for all its attributes.

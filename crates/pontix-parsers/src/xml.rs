@@ -9,7 +9,7 @@ use std::path::Path;
 
 use pontix_core::{
     ArchField, DataFile, Diagnostic, DiagnosticKind, Element, FieldName, Location, ModelName,
-    OwlTemplate, Precision, Record, RefKind, Report, View, XmlRef,
+    OwlTemplate, Precision, Record, RefKind, Report, ServerCode, View, XmlRef,
 };
 use roxmltree::{Document, Node, ParsingOptions};
 use ruff_python_ast::Expr;
@@ -290,11 +290,28 @@ impl Reader<'_> {
         let mut view = (model.as_str() == "ir.ui.view").then(View::default);
         let mut report: (Option<ModelName>, Option<String>) = (None, None);
         let mut precision = None;
+        let runs_code = matches!(
+            model.as_str(),
+            "ir.actions.server" | "ir.cron" | "base.automation"
+        );
+        let mut server: (Option<String>, Option<(String, Location)>) = (None, None);
         for field in node.children().filter(|child| child.has_tag_name("field")) {
             let Some(name) = field.attribute("name") else {
                 continue;
             };
             fields.push((FieldName::new(name), self.location(field)));
+            if runs_code {
+                match name {
+                    "model_id" => server.0 = field.attribute("ref").map(str::to_string),
+                    "code" => {
+                        server.1 = field
+                            .first_child()
+                            .filter(|text| text.is_text())
+                            .and_then(|text| Some((text.text()?.to_string(), self.location(text))));
+                    }
+                    _ => {}
+                }
+            }
             if model.as_str() == "decimal.precision" && name == "name" {
                 precision = field
                     .text()
@@ -334,6 +351,15 @@ impl Reader<'_> {
                 model: report_model,
                 template,
                 location: self.location(node),
+            });
+        }
+        if let (model, Some((code, location))) = server
+            && !code.trim().is_empty()
+        {
+            self.out.data.server_code.push(ServerCode {
+                model,
+                code,
+                location,
             });
         }
         if let Some(name) = precision {
@@ -1044,6 +1070,50 @@ mod tests {
             .map(|r| (r.xmlid.as_str(), r.kind))
             .collect();
         assert_eq!(refs, [("sale.view_order_form", RefKind::InheritId)]);
+    }
+
+    #[test]
+    fn keeps_the_code_of_server_actions_and_its_model() {
+        let file = parse(&[
+            "<odoo>",
+            "  <record id='action_x' model='ir.actions.server'>",
+            "    <field name='model_id' ref='stock.model_stock_move'/>",
+            "    <field name='code'>",
+            "records.write({'name': 'x'})",
+            "    </field>",
+            "  </record>",
+            "  <record id='cron_x' model='ir.cron'>",
+            "    <field name='model_id' ref='model_res_partner'/>",
+            "    <field name='code'>model._cron_x()</field>",
+            "  </record>",
+            "  <record id='plain' model='ir.actions.server'>",
+            "    <field name='code'>   </field>",
+            "  </record>",
+            "</odoo>",
+        ]);
+        let found: Vec<(Option<&str>, &str, u32)> = file
+            .data
+            .server_code
+            .iter()
+            .map(|code| {
+                (
+                    code.model.as_deref(),
+                    code.code.trim(),
+                    code.location.line.get(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    Some("stock.model_stock_move"),
+                    "records.write({'name': 'x'})",
+                    4
+                ),
+                (Some("model_res_partner"), "model._cron_x()", 10),
+            ]
+        );
     }
 
     #[test]

@@ -372,6 +372,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-R602 | warning | A data file loaded without demo data refers to a record only demo data creates: installing on a database without demo data fails. |
 | PTX-X301 | error | An inheriting view's XPath or locator (`<field>`, `<button name>`, ...) finds nothing in the view it inherits, as the target version makes it. |
 | PTX-X305 | error | A view of a type Odoo checks against its RelaxNG schema (search, list, graph, pivot, calendar, activity) carries an attribute the target schema no longer allows on that element, such as `<group expand>` in a search view in 19.0: Odoo refuses the view. One finding per element, naming every attribute that is gone. The view's own elements and the content inheriting views add count; elements a spec only locates do not. |
+| PTX-X306 | error | A QWeb template (a `<template>`, or a view whose root is `<t>`) uses a directive the source's `ir.qweb` compiles and the target's no longer does, such as `t-esc` and `t-raw` in 20.0: Odoo only logs it as unknown and renders nothing for it, so the report or page loses that content without an error. The fix is `t-out`. Odoo 20.0's `upgrade_code` (`owl3-migration`) rewrites `t-esc` only in `static/` files, so these templates are left to you, and it never rewrites `t-raw`. Directives an inheriting template sets with `<attribute name="t-esc">` count; a `t-esc` a spec only matches on does not. Views the web client renders (kanban and the like) are not checked here. |
 | PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. Records are found through `env.ref()`, and reports through `_get_report_from_name()` or rendered by reference (see `PTX-R601`), with a literal name or a name the file binds to one literal. One finding per module. |
 | PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. Info when a likely successor is found (the suggestion): the upgrade scripts usually move the data there. |
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
@@ -389,7 +390,10 @@ The severity is the one a finding gets when the upgrade causes it.
   `onchange` / `constrains` paths, `search=` methods that wait for
   operators the target's ORM no longer passes, and `_sql_constraints`,
   which 19.0 no longer reads.
-- **Python code** in methods and tests: fields and models reached through
+- **Python code** in methods and tests, and in the `code` of server
+  actions, scheduled actions and automations a data file declares (read
+  as records of its `model_id`: `model`, `record`, `records`): fields and
+  models reached through
   `self`, `self.env[...]`, `env.ref(...)`, `Form(...)`, comprehensions and
   local variables (values written in a list comprehension, such as
   `[(0, 0, {...}) for p in products]`, included), and through what a method returns
@@ -498,12 +502,14 @@ Pontix is before 1.0: what may change, and what stays.
     props, ORM calls whose model or fields are variables, legacy
     `odoo.define` modules, and classes Pontix cannot follow to their root
     (such as one extending a mixin call).
-  - QWeb outside reports (website pages, portal, mail templates), and
-    report variables whose model Pontix cannot tell (values a method
+  - Field names in QWeb outside reports (website pages, portal, mail
+    templates; their directives are checked, `PTX-X306`), and report
+    variables whose model Pontix cannot tell (values a method
     returns, `t-call` with a dynamic name).
   - Python code whose model Pontix cannot tell, such as a method
-    parameter, a value passed between functions, or a method whose
-    definitions return different things (records or a dict, an action).
+    parameter, a value passed between functions, a method whose
+    definitions return different things (records or a dict, an action),
+    or a server action whose `model_id` names no model Pontix knows.
 - **Behavior**: `PTX-P403` says a core method you override changed; it
   does not say whether your override is still right.
 - **Odoo's upgrade scripts** are not read: a `PTX-D901` says a column or

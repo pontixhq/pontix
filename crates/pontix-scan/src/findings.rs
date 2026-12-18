@@ -556,6 +556,20 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 ),
             },
         ),
+        Problem::QwebDirectiveGone { directive } => plain(
+            PtxCode::X306,
+            format!("t-{directive}"),
+            format!(
+                "t-{directive} is no longer a QWeb directive in {target}: Odoo logs it as unknown and renders nothing for it, without an error.{}",
+                // 19.0 compiled t-esc and t-raw as t-out (ir_qweb.py,
+                // _compile_directive_esc and _compile_directive_raw).
+                if matches!(directive.as_str(), "esc" | "raw") {
+                    " Use t-out."
+                } else {
+                    ""
+                }
+            ),
+        ),
         Problem::DemoRecordInData { xmlid } => plain(
             PtxCode::R602,
             xmlid.clone(),

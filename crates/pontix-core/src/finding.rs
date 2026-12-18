@@ -100,6 +100,9 @@ pub enum PtxCode {
     /// A view carries an attribute the target's view schema no longer
     /// allows on that element: Odoo refuses the view.
     X305,
+    /// A view or template uses a QWeb directive the target's `ir.qweb` no
+    /// longer compiles: Odoo logs it as unknown and renders nothing for it.
+    X306,
     /// A test relies on a record only demo data creates, and the target
     /// makes databases without demo data by default.
     T802,
@@ -154,6 +157,7 @@ impl PtxCode {
             Self::R602 => "PTX-R602",
             Self::X301 => "PTX-X301",
             Self::X305 => "PTX-X305",
+            Self::X306 => "PTX-X306",
             Self::T802 => "PTX-T802",
             Self::D901 => "PTX-D901",
             Self::D902 => "PTX-D902",
@@ -198,7 +202,8 @@ impl PtxCode {
             | Self::P404
             | Self::A103
             | Self::A105
-            | Self::J301 => Category::Behavior,
+            | Self::J301
+            | Self::X306 => Category::Behavior,
             Self::M003 => Category::Housekeeping,
             _ => Category::CodeBreak,
         }

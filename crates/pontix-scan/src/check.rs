@@ -519,6 +519,7 @@ impl Checker<'_, '_, '_, '_> {
                 if let Some(view) = &record.view {
                     self.view_targets(&id, view);
                     self.view_schema(&id, view);
+                    self.qweb_directives(&id, view);
                     self.view_buttons(module, &id, view);
                 }
             }
@@ -641,6 +642,98 @@ impl Checker<'_, '_, '_, '_> {
             }
             // In the target, a spec that no longer applies is passed over.
             views::apply_spec(&mut after, spec);
+        }
+    }
+
+    /// The QWeb directives a view or template uses that the source's
+    /// `ir.qweb` compiles (`_compile_directive_esc`) and the target's no
+    /// longer does: Odoo logs them as unknown and renders nothing for them.
+    fn qweb_directives(&mut self, id: &str, view: &View) {
+        let Some(own) = &view.arch else {
+            return;
+        };
+        let qweb = ModelName::new("ir.qweb");
+        let (Some(before), Some(after)) = (
+            self.versions.source.core.get(&qweb),
+            self.versions.target.core.get(&qweb),
+        ) else {
+            return;
+        };
+        // What the view itself writes: in an inheriting view, the content
+        // its specs add and the attributes they set, not what a spec only
+        // matches on (`<span t-esc="x" position="replace">`).
+        let mut found = Vec::new();
+        if view.inherit_id.is_none() {
+            given(own, &mut found);
+        } else {
+            for spec in views::specs(own) {
+                if spec.attribute("position") == Some("attributes") {
+                    for attribute in spec.children.iter().filter(|child| {
+                        child.tag == "attribute"
+                            && (child.text.is_some() || child.attribute("add").is_some())
+                    }) {
+                        if let Some(name) = attribute.attribute("name") {
+                            found.push((
+                                attribute.tag.clone(),
+                                vec![name.to_string()],
+                                attribute.location.clone(),
+                            ));
+                        }
+                    }
+                } else {
+                    for child in spec
+                        .children
+                        .iter()
+                        .filter(|child| child.attribute("position").is_none())
+                    {
+                        given(child, &mut found);
+                    }
+                }
+            }
+        }
+        let mut gone = Vec::new();
+        for (_, names, location) in found {
+            for name in names {
+                let Some(directive) = name.strip_prefix("t-") else {
+                    continue;
+                };
+                let method = format!("_compile_directive_{}", directive.replace('-', "_"));
+                if let Some(compiled) = before.methods.get(method.as_str())
+                    && !after.has_method(&method)
+                {
+                    gone.push((directive.to_string(), location.clone(), compiled.first));
+                }
+            }
+        }
+        if gone.is_empty() {
+            return;
+        }
+        // Odoo takes a view's type from its root tag, an inheriting view's
+        // from the view it inherits, and keeps a `<template>` as `<t>`. Other
+        // roots are views the web client renders, where `t-esc` still works.
+        // shortcut: an `ir.ui.view` of type qweb whose root is an HTML
+        // element is skipped, check it once such views turn up in clients.
+        let root = if view.inherit_id.is_none() {
+            own.tag.clone()
+        } else {
+            let from = self.scope.0;
+            let in_source = |module: &ModuleName| from.has(module);
+            match self.versions.source.views.before(id, &in_source) {
+                Some(base) => base.tag.clone(),
+                None => return,
+            }
+        };
+        if root != "t" {
+            return;
+        }
+        for (directive, location, compiled) in gone {
+            let evidence = Evidence {
+                before: Some(compiled.location.clone()),
+                after: None,
+                rule: None,
+            };
+            let problem = Problem::QwebDirectiveGone { directive };
+            self.push(&location, problem, Since::Upgrade, evidence);
         }
     }
 
