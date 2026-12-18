@@ -280,6 +280,16 @@ pub enum Problem {
         /// The attributes no longer allowed, in the order they are written.
         attributes: Vec<String>,
     },
+    /// A binary field the module writes as base64 bytes, or decodes from
+    /// base64 after reading it, where the target keeps binary values raw.
+    BinaryAsBase64 {
+        /// The field's model.
+        model: ModelName,
+        /// The field.
+        field: String,
+        /// Written rather than read and decoded.
+        write: bool,
+    },
     /// An OWL template of the module uses a directive the target's OWL
     /// removed: the template does not compile.
     OwlDirectiveGone {

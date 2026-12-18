@@ -640,6 +640,28 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 if *xpath { "XPath" } else { "Locator" }
             ),
         ),
+        Problem::BinaryAsBase64 {
+            model,
+            field,
+            write: true,
+        } => plain(
+            PtxCode::A106,
+            format!("{model}.{field} written"),
+            format!(
+                "{model}.{field} is a binary field, and {target} refuses the bytes base64.b64encode() returns: writing them raises TypeError. Write the raw content as odoo.tools.binary.BinaryBytes(content), or a base64 string with .decode()."
+            ),
+        ),
+        Problem::BinaryAsBase64 {
+            model,
+            field,
+            write: false,
+        } => plain(
+            PtxCode::A106,
+            format!("{model}.{field} decoded"),
+            format!(
+                "{model}.{field} is a binary field, and in {target} reading it gives the raw content, not base64: base64.b64decode() then fails or returns wrong data. Use the value's .content bytes."
+            ),
+        ),
         Problem::OwlDirectiveGone { directive } => plain(
             PtxCode::J203,
             directive.clone(),
@@ -815,6 +837,8 @@ fn code_use(how: CodeUse) -> &'static str {
         CodeUse::OrmRead => "field read through the ORM",
         CodeUse::OrmValues => "values written through the ORM",
         CodeUse::OrmDomain => "domain sent through the ORM",
+        CodeUse::Base64Bytes => "written as base64 bytes",
+        CodeUse::Base64Decoded => "decoded from base64",
         CodeUse::Import => "import",
         CodeUse::ConfigItem
         | CodeUse::ConfigGet

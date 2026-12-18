@@ -125,6 +125,12 @@ pub enum CodeUse {
     OrmValues,
     /// A field in a domain the web client sends through the ORM service.
     OrmDomain,
+    /// A field written the bytes `base64.b64encode()` returns, as a value
+    /// of `create`/`write` or by assignment. Also reported as
+    /// [`CodeUse::Values`] or [`CodeUse::Attribute`].
+    Base64Bytes,
+    /// A field read and passed to `base64.b64decode()`.
+    Base64Decoded,
 }
 
 /// A chain of fields Python code goes through, from a root whose model is

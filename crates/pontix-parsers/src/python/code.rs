@@ -1035,6 +1035,14 @@ impl<'a, 's> Code<'a, 's> {
     }
 
     fn call_expr(&mut self, expr: &Expr, call: &ExprCall, chained: bool) {
+        if base64_call(call, &["b64decode", "decodebytes", "standard_b64decode"])
+            && let Some(Expr::Attribute(read)) = call.arguments.args.first()
+            && let Some(Ty::Records(root, path)) = self.attribute(read)
+            && !path.is_empty()
+        {
+            let from = self.inherited(&call.arguments.args[0]);
+            self.emit_from(root, path, CodeUse::Base64Decoded, read.start(), from);
+        }
         let Expr::Attribute(func) = &*call.func else {
             return walk_expr(self, expr);
         };
@@ -1194,6 +1202,15 @@ impl<'a, 's> Code<'a, 's> {
                         key.start(),
                         path.len(),
                     );
+                    if base64_bytes(&item.value) {
+                        self.emit_from(
+                            root.clone(),
+                            field_path.clone(),
+                            CodeUse::Base64Bytes,
+                            item.value.start(),
+                            path.len(),
+                        );
+                    }
                     for command in elements(&item.value) {
                         if let Some(values) = command_values(command) {
                             self.values(values, root, &field_path);
@@ -1288,6 +1305,24 @@ impl<'e> Visitor<'e> for Code<'_, '_> {
         match stmt {
             // A nested class has a body of its own.
             Stmt::ClassDef(_) => {}
+            Stmt::Assign(assign) if base64_bytes(&assign.value) => {
+                for target in &assign.targets {
+                    if let Expr::Attribute(attribute) = target
+                        && let Some(Ty::Records(root, path)) = self.attribute(attribute)
+                        && !path.is_empty()
+                    {
+                        let from = self.inherited(target);
+                        self.emit_from(
+                            root,
+                            path,
+                            CodeUse::Base64Bytes,
+                            assign.value.start(),
+                            from,
+                        );
+                    }
+                }
+                walk_stmt(self, stmt);
+            }
             other => walk_stmt(self, other),
         }
     }
@@ -1295,6 +1330,25 @@ impl<'e> Visitor<'e> for Code<'_, '_> {
     fn visit_expr(&mut self, expr: &'e Expr) {
         self.expr(expr, false);
     }
+}
+
+/// A call of a `base64` function named in `names`, as `base64.b64encode(x)`
+/// or `b64encode(x)` after `from base64 import b64encode`.
+fn base64_call(call: &ExprCall, names: &[&str]) -> bool {
+    match &*call.func {
+        Expr::Attribute(func) => {
+            matches!(&*func.value, Expr::Name(module) if module.id.as_str() == "base64")
+                && names.contains(&func.attr.as_str())
+        }
+        Expr::Name(name) => names.contains(&name.id.as_str()),
+        _ => false,
+    }
+}
+
+/// The bytes `base64.b64encode(x)` returns, not decoded to a string.
+fn base64_bytes(value: &Expr) -> bool {
+    matches!(value, Expr::Call(call)
+        if base64_call(call, &["b64encode", "encodebytes", "standard_b64encode"]))
 }
 
 /// The values a one2many or many2many command carries: `Command.create(v)`,
@@ -1783,6 +1837,8 @@ mod tests {
                     CodeUse::OrmRead => "orm-read",
                     CodeUse::OrmValues => "orm-vals",
                     CodeUse::OrmDomain => "orm-domain",
+                    CodeUse::Base64Bytes => "b64-bytes",
+                    CodeUse::Base64Decoded => "b64-decoded",
                     CodeUse::ConfigSet => "set",
                 };
                 format!("{root}:{} {how} {}", r.path.join("."), r.location.line)
@@ -1897,6 +1953,33 @@ mod tests {
                 "self:partner_id.email vals 7",
                 // Read as a `BaseModel` member, deprecated in 19.
                 "self:_context attr 8",
+            ]
+        );
+    }
+
+    #[test]
+    fn base64_writes_and_decodes_of_fields() {
+        let refs = model_refs(&[
+            "import base64",
+            "from base64 import b64decode",
+            "from odoo import models",
+            "class Partner(models.Model):",
+            "    _inherit = 'res.partner'",
+            "    def run(self, content):",
+            "        self.env['ir.attachment'].create({'raw': base64.b64encode(content), 'name': base64.b64encode(content).decode()})",
+            "        self.image_1920 = base64.b64encode(content)",
+            "        base64.b64decode(self.image_1920)",
+            "        b64decode(self.parent_id.image_128)",
+            "        base64.b64decode(content)",
+        ]);
+        let base64: Vec<&String> = refs.iter().filter(|r| r.contains(" b64-")).collect();
+        assert_eq!(
+            base64,
+            [
+                "ir.attachment:raw b64-bytes 7",
+                "self:image_1920 b64-bytes 8",
+                "self:image_1920 b64-decoded 9",
+                "self:parent_id.image_128 b64-decoded 10",
             ]
         );
     }

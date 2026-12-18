@@ -7,8 +7,8 @@
 //! Pontix cannot see, and is left alone.
 
 use pontix_core::{
-    CodeRef, CodeRoot, CodeUse, FieldName, Location, ModelName, ModuleName, Records, Returned,
-    ServerCode,
+    CodeRef, CodeRoot, CodeUse, FieldName, FieldType, Location, ModelName, ModuleName, Records,
+    Returned, ServerCode,
 };
 use pontix_index::registry::{Xmlid, qualified};
 use pontix_index::{Lookup, Module};
@@ -147,6 +147,9 @@ impl Checker<'_, '_, '_, '_> {
                 None => return,
             },
         };
+        if matches!(found.how, CodeUse::Base64Bytes | CodeUse::Base64Decoded) {
+            return self.binary_value(&start, &found.path, found.how, &found.location);
+        }
         if let Some((model, member)) = self.member_read(&start, &found.path, found.how) {
             let how = tested(ApiUse::Read(model.clone()));
             return self.method_call(&model, member, how, &found.location);
@@ -178,6 +181,41 @@ impl Checker<'_, '_, '_, '_> {
             how,
             &found.location,
         );
+    }
+
+    /// A binary field written as base64 bytes or decoded from base64, where
+    /// the target keeps binary values raw. Only a field the path reaches in
+    /// the target, binary or image there, counts.
+    fn binary_value(&mut self, start: &ModelName, path: &[String], how: CodeUse, at: &Location) {
+        let (source, target) = (&self.versions.source, &self.versions.target);
+        if source.full.version.binary_values() || !target.full.version.binary_values() {
+            return;
+        }
+        let Some((field, before)) = path.split_last() else {
+            return;
+        };
+        let Some(model) = reach(&target.models, self.scope.1, start, before) else {
+            return;
+        };
+        let binary = target
+            .models
+            .get(&model)
+            .and_then(|view| lookup(view, &FieldName::new(field.as_str()), self.scope.1));
+        if !binary
+            .is_some_and(|found| matches!(found.field_type, FieldType::Binary | FieldType::Image))
+        {
+            return;
+        }
+        let problem = Problem::BinaryAsBase64 {
+            model,
+            field: field.clone(),
+            write: how == CodeUse::Base64Bytes,
+        };
+        let evidence = Evidence {
+            rule: Some("odoo/orm/fields_binary.py, Binary.convert_to_cache (20.0)"),
+            ..Evidence::default()
+        };
+        self.push(at, problem, Since::Upgrade, evidence);
     }
 
     /// A `BaseModel` attribute read on records rather than called, such as

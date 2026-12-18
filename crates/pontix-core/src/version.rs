@@ -89,6 +89,13 @@ impl OdooVersion {
         }
     }
 
+    /// Whether binary fields hold a `BinaryValue` of the raw content rather
+    /// than base64: 20.0 reads them so and refuses bytes when writing
+    /// (`odoo/orm/fields_binary.py`, `Binary.convert_to_cache`).
+    pub fn binary_values(self) -> bool {
+        matches!(self, Self::V20)
+    }
+
     /// The series string, as in `odoo/release.py`: `18.0`, `19.0`.
     pub fn series(self) -> &'static str {
         match self {

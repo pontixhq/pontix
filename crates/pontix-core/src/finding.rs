@@ -76,6 +76,10 @@ pub enum PtxCode {
     /// A key of the server configuration the module reads holds another
     /// kind of value in the target, such as text becoming a list.
     A105,
+    /// A binary field written the bytes `base64.b64encode()` returns, or
+    /// read and decoded from base64, where the target keeps binary values
+    /// raw: writing raises `TypeError`, decoding gives wrong data.
+    A106,
     /// A web client module the module imports is gone.
     J101,
     /// A name the module imports from a web client module is no longer
@@ -154,6 +158,7 @@ impl PtxCode {
             Self::A103 => "PTX-A103",
             Self::A104 => "PTX-A104",
             Self::A105 => "PTX-A105",
+            Self::A106 => "PTX-A106",
             Self::J101 => "PTX-J101",
             Self::J102 => "PTX-J102",
             Self::J201 => "PTX-J201",
