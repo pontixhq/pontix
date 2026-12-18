@@ -86,9 +86,15 @@ pub enum PtxCode {
     /// An XPath or locator of an inheriting OWL template finds nothing in
     /// the template it inherits.
     J202,
+    /// An OWL template uses a directive the target's OWL removed and Odoo's
+    /// `upgrade_code` does not rewrite: the template does not compile.
+    J203,
     /// A member a `patch()` of the module overrides is gone from the class
     /// it patches: the patch adds it, and the web client never calls it.
     J301,
+    /// An OWL component class declares static `props` or `defaultProps`,
+    /// which the target's `Component` refuses: creating it throws.
+    J302,
     /// A record the module refers to by external id is gone.
     R601,
     /// A data file Odoo loads without demo data too refers to a record only
@@ -153,6 +159,8 @@ impl PtxCode {
             Self::J201 => "PTX-J201",
             Self::J202 => "PTX-J202",
             Self::J301 => "PTX-J301",
+            Self::J203 => "PTX-J203",
+            Self::J302 => "PTX-J302",
             Self::R601 => "PTX-R601",
             Self::R602 => "PTX-R602",
             Self::X301 => "PTX-X301",

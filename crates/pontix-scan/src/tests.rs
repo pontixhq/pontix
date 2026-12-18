@@ -84,6 +84,7 @@ fn model(
         auto: Written::Absent,
         table_query: false,
         sql_constraints: None,
+        attributes: Vec::new(),
         fields,
         methods,
         location: at(file, 1),
@@ -3749,4 +3750,190 @@ fn qweb_directives_the_target_no_longer_compiles_are_reported() {
     // the web client renders the kanban view, not ir.qweb.
     let esc = |line| ("esc".to_string(), line);
     assert_eq!(gone, [esc(3), esc(4), esc(9), esc(13)]);
+}
+
+#[test]
+fn owl_3_refuses_static_props_and_removed_directives() {
+    use pontix_core::{OdooVersion, PtxCode};
+
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let write = |relative: &str, content: &str| {
+        let path = dir.path().join(relative);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("directories");
+        std::fs::write(path, content).expect("a file");
+    };
+    let manifest = |version: &str, depends: &str| {
+        format!("{{'name': 'M', 'version': '{version}.1.0', 'depends': [{depends}]}}")
+    };
+    for (version, list) in [("19.0", "19"), ("20.0", "20")] {
+        write(
+            &format!("core{list}/base/__manifest__.py"),
+            &manifest(version, ""),
+        );
+        write(
+            &format!("core{list}/web/__manifest__.py"),
+            &manifest(version, "'base'"),
+        );
+        write(
+            &format!("core{list}/web/static/src/fields/char.js"),
+            "import { Component } from \"@odoo/owl\";\nexport class CharField extends Component {}",
+        );
+    }
+    write(
+        "custom/custom_web/__manifest__.py",
+        &manifest("19.0", "'web'"),
+    );
+    write(
+        "custom/custom_web/static/src/fields.js",
+        "import { Component } from \"@odoo/owl\";\n\
+         import { CharField } from \"@web/fields/char\";\n\
+         export class Own extends Component {\n\
+         \x20   static template = \"custom_web.Own\";\n\
+         \x20   static props = {};\n\
+         }\n\
+         export class Char extends CharField {\n\
+         \x20   static defaultProps = {};\n\
+         \x20   static props = { ...CharField.props };\n\
+         }\n\
+         export class Plain {\n\
+         \x20   static props = {};\n\
+         }\n\
+         class Later extends Component {}\n\
+         Later.props = {};\n\
+         CharField.defaultProps = {};\n\
+         CharField.template = \"x\";",
+    );
+    write(
+        "custom/custom_web/static/src/own.xml",
+        "<templates><t t-name=\"custom_web.Own\">\n<div t-raw=\"html\"/>\n<span t-out=\"text\"/>\n</t></templates>",
+    );
+    let source = pontix_index::scan(
+        &[dir.path().join("core19"), dir.path().join("custom")],
+        OdooVersion::V19,
+    );
+    let target = pontix_index::scan(
+        &[dir.path().join("core20"), dir.path().join("custom")],
+        OdooVersion::V20,
+    );
+    let scan = scan(&source, &target, &[ModuleName::new("custom_web")], &[]);
+    let report = report(&scan);
+    let mut found: Vec<(PtxCode, String, u32)> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code.as_str().starts_with("PTX-J"))
+        .map(|finding| {
+            (
+                finding.code,
+                finding.subject.clone(),
+                finding.locations[0].line.get(),
+            )
+        })
+        .collect();
+    found.sort();
+    // `Plain` is no component, and `t-out` stays.
+    assert_eq!(
+        found,
+        [
+            (PtxCode::J203, "t-raw".to_string(), 2),
+            (PtxCode::J302, "Char props defaultProps".to_string(), 9),
+            (PtxCode::J302, "CharField defaultProps".to_string(), 16),
+            (PtxCode::J302, "Later props".to_string(), 15),
+            (PtxCode::J302, "Own props".to_string(), 5),
+        ]
+    );
+}
+
+#[test]
+fn base_model_names_the_target_no_longer_reads_are_reported() {
+    let (_old, old) = framework_of(&[
+        ("odoo/__init__.py", ""),
+        (
+            "odoo/orm/models.py",
+            "class BaseModel:\n    _order = 'id'\n    _table_query = None\n    _table_sql_hint = None\n    _sql_constraints = []\n    _moved = 1\n    def _gone_hook(self): pass\n    def _check_recursion(self): pass\n",
+        ),
+    ]);
+    let (_new, new) = framework_of(&[
+        ("odoo/__init__.py", ""),
+        (
+            "odoo/orm/models.py",
+            "class BaseModel:\n    _order = 'id'\nclass TransientModel(BaseModel):\n    _moved = 1\n",
+        ),
+    ]);
+    let (mut source, mut target) = (source(), target());
+    source.framework = old;
+    target.framework = new;
+    let mut view = model(
+        "custom_sale/report.py",
+        "custom.view",
+        Inherit::Absent,
+        vec![],
+        vec![
+            MethodDef {
+                calls_super: true,
+                ..method("custom_sale/report.py", "_gone_hook", &["self"], 1, 13)
+            },
+            method(
+                "custom_sale/report.py",
+                "_check_recursion",
+                &["self"],
+                2,
+                15,
+            ),
+            method("custom_sale/report.py", "_table_sql_hint", &["self"], 3, 17),
+        ],
+    );
+    view.attributes = vec![
+        ("_order".to_string(), at("custom_sale/report.py", 10)),
+        ("_table_query".to_string(), at("custom_sale/report.py", 11)),
+        (
+            "_sql_constraints".to_string(),
+            at("custom_sale/report.py", 12),
+        ),
+        ("_moved".to_string(), at("custom_sale/report.py", 14)),
+    ];
+    view.base = ModelBase::Transient;
+    for addons in [&mut source, &mut target] {
+        addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module")
+            .models
+            .push(view.clone());
+    }
+    let scan = scan(&source, &target, &[ModuleName::new("custom_sale")], &[]);
+    let mut gone: Vec<(String, u32)> = scan
+        .issues
+        .iter()
+        .filter_map(|issue| match &issue.problem {
+            Problem::ApiGone {
+                api,
+                how: ApiUse::Define(model),
+            } => {
+                assert_eq!(model.as_str(), "custom.view");
+                Some((api.clone(), issue.at.line.get()))
+            }
+            Problem::OverriddenMethodGone {
+                model,
+                method,
+                calls_super: true,
+            } if model.as_str() == "custom.view" => {
+                Some((format!("{model}.{method}"), issue.at.line.get()))
+            }
+            _ => None,
+        })
+        .collect();
+    gone.sort();
+    // `_order` stays, `_moved` moved to the transient models' class,
+    // `_sql_constraints` is PTX-M104's, a property over a
+    // value counts as setting it, and an override of a method that does not
+    // call super() may be the module's own.
+    assert_eq!(
+        gone,
+        [
+            ("BaseModel._table_query".to_string(), 11),
+            ("BaseModel._table_sql_hint".to_string(), 17),
+            ("custom.view._gone_hook".to_string(), 13),
+        ]
+    );
 }

@@ -360,6 +360,7 @@ impl Reader<'_> {
             auto: Written::Absent,
             table_query: false,
             sql_constraints: None,
+            attributes: Vec::new(),
             fields: Vec::new(),
             methods: Vec::new(),
             location: self.source.location(class.name.range.start()),
@@ -371,6 +372,12 @@ impl Reader<'_> {
         for stmt in &class.body {
             if sets_sql_constraints(stmt) {
                 model.sql_constraints = Some(self.source.location(stmt.start()));
+            }
+            if let Some(name) = private_attribute(stmt)
+                && !model.attributes.iter().any(|(known, _)| known == name)
+            {
+                let at = self.source.location(stmt.start());
+                model.attributes.push((name.to_string(), at));
             }
             if let Some(table) = table_attribute(stmt) {
                 match table {
@@ -954,6 +961,21 @@ impl<'s> Visitor<'s> for EnvRefs {
         }
         walk_expr(self, expr);
     }
+}
+
+/// The private attribute a class-level assignment sets: `_order` in
+/// `_order = "name"`, annotated or not; not a dunder.
+fn private_attribute(stmt: &Stmt) -> Option<&str> {
+    let target = match stmt {
+        Stmt::Assign(assign) => assign.targets.first(),
+        Stmt::AnnAssign(assign) if assign.value.is_some() => Some(&*assign.target),
+        _ => None,
+    };
+    let Some(Expr::Name(name)) = target else {
+        return None;
+    };
+    let name = name.id.as_str();
+    (name.starts_with('_') && !name.starts_with("__")).then_some(name)
 }
 
 /// `_sql_constraints = ...`, annotated or not.
@@ -1580,6 +1602,24 @@ mod tests {
             .map(|model| model.sql_constraints.as_ref().map(|at| at.line.get()))
             .collect();
         assert_eq!(lines, [Some(3), Some(7)]);
+    }
+
+    #[test]
+    fn private_class_attributes_are_kept_where_first_set() {
+        let file = parse(&[
+            "class A(models.Model):",
+            "    _name = 'a'",
+            "    __slots__ = ()",
+            "    _table_query: str = 'SELECT 1 AS id'",
+            "    name = fields.Char()",
+            "    _name = 'b'",
+        ]);
+        let found: Vec<(&str, u32)> = file.models[0]
+            .attributes
+            .iter()
+            .map(|(name, at)| (name.as_str(), at.line.get()))
+            .collect();
+        assert_eq!(found, [("_name", 2), ("_table_query", 4)]);
     }
 
     #[test]

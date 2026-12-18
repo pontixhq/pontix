@@ -414,6 +414,8 @@ impl Checker<'_, '_, '_, '_> {
             );
         }
 
+        self.base_model_names(def, &name);
+
         for parent in def.parents() {
             self.model(parent, ModelUse::Inherit, &def.location);
         }
@@ -1429,6 +1431,94 @@ impl Checker<'_, '_, '_, '_> {
                     rule: Some(SEARCH_OPERATOR_RULE),
                 },
             );
+        }
+    }
+
+    /// Private names the class defines that `BaseModel` has in the source
+    /// and not in the target. A value of `BaseModel` (`_table_query` in
+    /// 20.0) is one Odoo no longer reads, whether the class sets it or
+    /// defines it as a property; overriding a method of `BaseModel` breaks
+    /// when it calls `super()`. One a core model defines too is an override,
+    /// reported as one.
+    // shortcut: an override of a BaseModel method that does not call super()
+    // is skipped: it may be the module's own (an @api.constrains named
+    // _check_recursion), or a hook Odoo no longer calls.
+    fn base_model_names(&mut self, def: &ModelDef, model: &ModelName) {
+        let (source, target) = (&self.versions.source, &self.versions.target);
+        if target.framework.is_empty() {
+            return;
+        }
+        let from = self.scope.0;
+        let methods = def
+            .methods
+            .iter()
+            .filter(|method| method.name.starts_with('_') && !method.name.starts_with("__"))
+            .filter(|method| {
+                method.calls_super || !source.framework.base_model_method(&method.name)
+            })
+            .map(|method| {
+                let overrides = source.framework.base_model_method(&method.name);
+                (&method.name, &method.location, overrides)
+            });
+        let names = def
+            .attributes
+            .iter()
+            .map(|(name, at)| (name, at, false))
+            .chain(methods);
+        let mut found = Vec::new();
+        for (name, at, method) in names {
+            // `PTX-M104` says what dropping it means.
+            // 19.0 moved what only transient models read, such as
+            // `_transient_max_hours`, from `BaseModel` to `TransientModel`.
+            let classes: &[&str] = match def.base {
+                ModelBase::Model => &["Model"],
+                ModelBase::Transient => &["TransientModel"],
+                ModelBase::Abstract => &["AbstractModel"],
+                ModelBase::Unknown => &["Model", "TransientModel", "AbstractModel"],
+            };
+            if name == "_sql_constraints"
+                || target.framework.base_model(name).is_some()
+                || classes
+                    .iter()
+                    .any(|class| target.framework.model_class_has(class, name))
+            {
+                continue;
+            }
+            let Some(before) = source.framework.base_model(name) else {
+                continue;
+            };
+            let in_core = std::iter::once(model)
+                .chain(
+                    source
+                        .models
+                        .get(model)
+                        .into_iter()
+                        .flat_map(|view| &view.parents),
+                )
+                .any(|model| find_method_in(&source.core, model, name, from).is_some());
+            if !in_core {
+                found.push((name.clone(), at.clone(), before.location.clone(), method));
+            }
+        }
+        for (name, at, before, method) in found {
+            let problem = if method {
+                Problem::OverriddenMethodGone {
+                    model: model.clone(),
+                    method: name,
+                    calls_super: true,
+                }
+            } else {
+                Problem::ApiGone {
+                    api: format!("BaseModel.{name}"),
+                    how: ApiUse::Define(model.clone()),
+                }
+            };
+            let evidence = Evidence {
+                before: Some(before),
+                after: None,
+                rule: None,
+            };
+            self.push(&at, problem, Since::Upgrade, evidence);
         }
     }
 

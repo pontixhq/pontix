@@ -31,6 +31,8 @@ pub struct Framework {
     modules: BTreeMap<String, Package>,
     /// Members of `BaseModel`: every model has them.
     base_model: BTreeMap<String, Api>,
+    /// Those of them that are methods; the others are values.
+    base_model_methods: BTreeSet<String>,
     /// The field classes by name: `Field` and its subclasses, in
     /// `odoo.fields`, or in `odoo.orm.fields*` since 19.0.
     fields: BTreeMap<String, FrameworkClass>,
@@ -148,6 +150,41 @@ impl Framework {
     /// A method or attribute every model inherits from `BaseModel`.
     pub fn base_model(&self, name: &str) -> Option<&Api> {
         self.base_model.get(name)
+    }
+
+    /// Whether a model base class (`TransientModel`, `Model`,
+    /// `AbstractModel`) has the name, its own or from the classes it
+    /// derives from up to `BaseModel`, wherever the version defines them.
+    /// `BaseModel` itself is [`Framework::base_model`]'s.
+    pub fn model_class_has(&self, class: &str, name: &str) -> bool {
+        let mut pending = vec![class.to_string()];
+        let mut seen = BTreeSet::new();
+        while let Some(class) = pending.pop() {
+            if class == "BaseModel" || !seen.insert(class.clone()) {
+                continue;
+            }
+            let found = self
+                .modules
+                .values()
+                .flat_map(|package| &package.file.classes)
+                .find(|found| found.name == class && !found.members.is_empty());
+            let Some(found) = found else {
+                continue;
+            };
+            if found.members.iter().any(|member| member.name == name) {
+                return true;
+            }
+            for base in &found.bases {
+                let base = base.rsplit('.').next().unwrap_or(base);
+                pending.push(base.to_string());
+            }
+        }
+        false
+    }
+
+    /// Whether `BaseModel` defines the name as a method.
+    pub fn base_model_method(&self, name: &str) -> bool {
+        self.base_model_methods.contains(name)
     }
 
     /// Whether the field class of a type (`Many2one`) knows a parameter:
@@ -297,6 +334,12 @@ pub fn framework(core: &Path) -> Framework {
         .flat_map(|package| &package.file.classes)
         .find(|class| class.name == "BaseModel" && !class.members.is_empty());
     if let Some(class) = base_model {
+        out.base_model_methods = class
+            .members
+            .iter()
+            .filter(|member| member.function)
+            .map(|member| member.name.clone())
+            .collect();
         out.base_model = class
             .members
             .iter()

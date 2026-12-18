@@ -140,12 +140,16 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
     let mut reader = Reader {
         at: &at,
         classes: BTreeMap::new(),
+        foreign_statics: Vec::new(),
         patches: Vec::new(),
         patch_names: &patch_names,
     };
     reader.program(&parsed.program);
     let Reader {
-        classes, patches, ..
+        classes,
+        foreign_statics,
+        patches,
+        ..
     } = reader;
     let mut orm = Orm {
         at: &at,
@@ -157,6 +161,7 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
         exports,
         reexports,
         classes,
+        foreign_statics,
         patches,
         orm_refs: orm.found,
         parsed: true,
@@ -396,6 +401,7 @@ fn specification(kwargs: &Expression<'_>) -> Vec<(Vec<String>, Span)> {
 struct Reader<'r> {
     at: &'r dyn Fn(Span) -> Location,
     classes: BTreeMap<String, JsClass>,
+    foreign_statics: Vec<(String, String, Location)>,
     patches: Vec<JsPatch>,
     patch_names: &'r [&'r str],
 }
@@ -508,11 +514,18 @@ impl Reader<'_> {
             return;
         };
         let at = (self.at)(member.span);
-        if let Some(class) = self.classes.get_mut(object.name.as_str()) {
-            class
-                .statics
-                .entry(member.property.name.to_string())
-                .or_insert(at);
+        match self.classes.get_mut(object.name.as_str()) {
+            Some(class) => {
+                class
+                    .statics
+                    .entry(member.property.name.to_string())
+                    .or_insert(at);
+            }
+            None => self.foreign_statics.push((
+                object.name.to_string(),
+                member.property.name.to_string(),
+                at,
+            )),
         }
     }
 }

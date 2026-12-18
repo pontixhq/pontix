@@ -55,6 +55,13 @@ fn model_note(target: OdooVersion, model: &str) -> Option<&'static str> {
 /// What to use instead of a framework name that is gone, or how the module
 /// reaches it, where the name alone does not say.
 fn api_note(target: OdooVersion, api: &str) -> Option<&'static str> {
+    // 20.0: odoo/addons/test_lint/tests/test_model_attributes.py,
+    // DEPRECATED_MODEL_ATTRIBUTES.
+    if (target, api) == (OdooVersion::V20, "BaseModel._table_query") {
+        return Some(
+            "20.0 reads a model's rows from the SQL that _table_sql() returns: override that.",
+        );
+    }
     if let Some(member) = api.strip_prefix("odoo.orm.registry.Registry.") {
         return Some(match (target, member) {
             // 20.0: odoo/orm/environments.py, Transaction.invalidate_ormcache
@@ -191,7 +198,10 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
             ),
         ),
         Problem::ApiGone { api, how } => Classified {
-            severity: matches!(how, ApiUse::Test(_)).then_some(Severity::Warning),
+            // What a class sets and Odoo no longer reads is ignored: how much
+            // that matters depends on the attribute.
+            severity: matches!(how, ApiUse::Test(_) | ApiUse::Define(_))
+                .then_some(Severity::Warning),
             ..plain(
                 PtxCode::A101,
                 api.clone(),
@@ -630,6 +640,21 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 if *xpath { "XPath" } else { "Locator" }
             ),
         ),
+        Problem::OwlDirectiveGone { directive } => plain(
+            PtxCode::J203,
+            directive.clone(),
+            format!(
+                "OWL in {target} no longer has the {directive} directive: the template does not compile and the web client fails when it renders it. Use t-out, with the value wrapped in markup() if it is HTML."
+            ),
+        ),
+        Problem::OwlStaticProps { class, members } => plain(
+            PtxCode::J302,
+            format!("{class} {}", members.join(" ")),
+            format!(
+                "{class} declares static {}: the {target} web client throws when it creates the component (Owl 3 ignores them). Declare the props with useProps() in the component instead.",
+                members.join(" and ")
+            ),
+        ),
         Problem::PatchedMemberGone {
             class,
             member,
@@ -775,6 +800,7 @@ fn api_use(how: &ApiUse) -> String {
             format!("called on {model} through the ORM in web client code")
         }
         ApiUse::Button(model) => format!("called by a view button on {model}"),
+        ApiUse::Define(model) => format!("defined on {model}; Odoo no longer reads it"),
         ApiUse::Test(inner) => format!("{} in tests", api_use(inner)),
     }
 }

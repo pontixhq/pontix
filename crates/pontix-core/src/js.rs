@@ -18,6 +18,10 @@ pub struct JsFile {
     pub reexports: Vec<JsImport>,
     /// Top-level classes, by local name.
     pub classes: BTreeMap<String, JsClass>,
+    /// Top-level `X.member = ...` where `X` is no class of the module, such
+    /// as an imported one: `ProductRow.props = {...}`. The local name, the
+    /// member, and where.
+    pub foreign_statics: Vec<(String, String, Location)>,
     /// `patch(...)` calls, with `patch` imported from `@web/core/utils/patch`.
     pub patches: Vec<JsPatch>,
     /// What the module asks the server for through the ORM service:

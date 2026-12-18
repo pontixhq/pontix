@@ -362,6 +362,7 @@ mod tests {
             auto: Written::Absent,
             table_query: false,
             sql_constraints: None,
+            attributes: Vec::new(),
             fields,
             methods,
             location: at("models.py", 1),

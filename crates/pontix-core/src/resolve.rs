@@ -94,6 +94,7 @@ mod tests {
             auto: crate::symbol::Written::Absent,
             table_query: false,
             sql_constraints: None,
+            attributes: Vec::new(),
             fields: vec![],
             methods: vec![],
             location: Location::new("models/test.py", NonZeroU32::MIN),

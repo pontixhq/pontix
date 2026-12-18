@@ -71,6 +71,24 @@ impl OdooVersion {
         }
     }
 
+    /// Whether OWL's `Component` refuses static `props` and `defaultProps`:
+    /// the Owl 3 compatibility layer of 20.0 throws when it creates such a
+    /// component (`web/static/src/owl2/owl3_compatibility_layer.js`).
+    pub fn owl_refuses_static_props(self) -> bool {
+        matches!(self, Self::V20)
+    }
+
+    /// OWL template directives the version's OWL no longer compiles and
+    /// Odoo's `upgrade_code` does not rewrite. Owl 3 (20.0) removed `t-raw`,
+    /// `t-slot` and `t-portal` (`REMOVED_DIRECTIVES` in
+    /// `web/static/lib/owl/owl.js`); `upgrade_code` rewrites the last two.
+    pub fn owl_removed_directives(self) -> &'static [&'static str] {
+        match self {
+            Self::V18 | Self::V19 => &[],
+            Self::V20 => &["t-raw"],
+        }
+    }
+
     /// The series string, as in `odoo/release.py`: `18.0`, `19.0`.
     pub fn series(self) -> &'static str {
         match self {

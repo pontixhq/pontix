@@ -104,6 +104,8 @@ pub struct Member {
     pub location: Location,
     /// Where core marks it deprecated.
     pub deprecated: Option<Location>,
+    /// Whether it is a method rather than a value.
+    pub function: bool,
 }
 
 /// Reads a framework file. `dotted` is its module name, such as
@@ -355,6 +357,7 @@ impl Reader<'_> {
                         name: def.name.as_str().to_string(),
                         location: self.source.location(def.name.start()),
                         deprecated: warned,
+                        function: true,
                     });
                 }
                 Stmt::Assign(assign) => {
@@ -367,6 +370,7 @@ impl Reader<'_> {
                                         name: slot,
                                         location: self.source.location(stmt.start()),
                                         deprecated: None,
+                                        function: false,
                                     });
                                 }
                             }
@@ -374,6 +378,7 @@ impl Reader<'_> {
                                 name,
                                 location: self.source.location(stmt.start()),
                                 deprecated: None,
+                                function: false,
                             });
                         }
                     }
@@ -384,6 +389,7 @@ impl Reader<'_> {
                             name,
                             location: self.source.location(stmt.start()),
                             deprecated: None,
+                            function: false,
                         });
                     }
                 }

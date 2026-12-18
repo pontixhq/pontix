@@ -24,6 +24,13 @@ use crate::{Evidence, Problem, Since};
 /// Longest chain of classes, re-exports and templates followed.
 const MAX_HOPS: usize = 16;
 
+/// Where Odoo 20.0's `Component` refuses static `props` and `defaultProps`.
+const OWL_PROPS_RULE: &str =
+    "web/static/src/owl2/owl3_compatibility_layer.js, class Component (20.0)";
+
+/// Where Owl 3 lists the directives it removed.
+const OWL_DIRECTIVES_RULE: &str = "web/static/lib/owl/owl.js, REMOVED_DIRECTIVES (20.0)";
+
 /// The module OWL comes from.
 const OWL: &str = "@odoo/owl";
 
@@ -76,13 +83,14 @@ impl Checker<'_, '_, '_, '_> {
     pub(super) fn js(&mut self, module: &Module) {
         let versions = self.versions;
         // The module's own files are the same in both versions.
-        for (_, file) in versions.source.assets.module_js(module) {
+        for (path, file) in versions.source.assets.module_js(module) {
             for import in file.imports.iter().chain(&file.reexports) {
                 self.js_import(&import.source, &import.imported, &import.location, false);
             }
             for patch in &file.patches {
                 self.patched(&file, patch);
             }
+            self.static_props(&path, &file);
             // What it asks the server for is checked as Python code is.
             for found in &file.orm_refs {
                 self.code_ref(None, found, false);
@@ -101,6 +109,114 @@ impl Checker<'_, '_, '_, '_> {
             .module_templates(module.name.as_str());
         for template in templates.iter() {
             self.inheriting_template(template);
+            self.owl_directives(&template.arch);
+        }
+    }
+
+    /// Component classes declaring static `props` or `defaultProps` where
+    /// the target's `Component` refuses them, the module's own and imported
+    /// ones it sets them on. Only a class whose chain is followed to OWL's
+    /// `Component` in the source counts.
+    // shortcut: `const { Component } = owl;` is not followed (2 classes in
+    // OCA 19, queue_job); read such destructuring if clients use it.
+    fn static_props(&mut self, path: &Path, file: &Rc<JsFile>) {
+        let versions = self.versions;
+        if versions.source.full.version.owl_refuses_static_props()
+            || !versions.target.full.version.owl_refuses_static_props()
+        {
+            return;
+        }
+        for (local, member, at) in &file.foreign_statics {
+            if member != "props" && member != "defaultProps" {
+                continue;
+            }
+            let Some(import) = file.imports.iter().find(|import| &import.local == local) else {
+                continue;
+            };
+            let name = match &import.imported {
+                Imported::Name(name) => name.as_str(),
+                Imported::Default => "default",
+                Imported::Namespace => continue,
+            };
+            let assets = &versions.source.assets;
+            let Some(class) = imported_class(assets, self.scope.0, &import.source, name) else {
+                continue;
+            };
+            if members(assets, class, false).end != End::Component {
+                continue;
+            }
+            self.push(
+                at,
+                Problem::OwlStaticProps {
+                    class: local.clone(),
+                    members: vec![member.clone()],
+                },
+                Since::Upgrade,
+                Evidence {
+                    rule: Some(OWL_PROPS_RULE),
+                    ..Evidence::default()
+                },
+            );
+        }
+        for (name, class) in &file.classes {
+            let declared: Vec<String> = ["props", "defaultProps"]
+                .into_iter()
+                .filter(|member| class.statics.contains_key(*member))
+                .map(String::from)
+                .collect();
+            let Some(at) = declared.first().map(|member| class.statics[member].clone()) else {
+                continue;
+            };
+            let chain = (path.to_path_buf(), Rc::clone(file), name.clone());
+            if members(&versions.source.assets, chain, false).end != End::Component {
+                continue;
+            }
+            self.push(
+                &at,
+                Problem::OwlStaticProps {
+                    class: name.clone(),
+                    members: declared,
+                },
+                Since::Upgrade,
+                Evidence {
+                    rule: Some(OWL_PROPS_RULE),
+                    ..Evidence::default()
+                },
+            );
+        }
+    }
+
+    /// Directives of an OWL template that the target's OWL removed and the
+    /// source's still compiled.
+    // shortcut: a directive an extension sets with <attribute name="t-raw">
+    // is not seen; none in OCA 18 or 19, revisit if one turns up.
+    fn owl_directives(&mut self, arch: &pontix_core::Element) {
+        let versions = self.versions;
+        let (before, after) = (
+            versions.source.full.version.owl_removed_directives(),
+            versions.target.full.version.owl_removed_directives(),
+        );
+        if after.is_empty() {
+            return;
+        }
+        let mut pending = vec![arch];
+        while let Some(element) = pending.pop() {
+            for (name, _) in &element.attributes {
+                if after.contains(&name.as_str()) && !before.contains(&name.as_str()) {
+                    self.push(
+                        &element.location,
+                        Problem::OwlDirectiveGone {
+                            directive: name.clone(),
+                        },
+                        Since::Upgrade,
+                        Evidence {
+                            rule: Some(OWL_DIRECTIVES_RULE),
+                            ..Evidence::default()
+                        },
+                    );
+                }
+            }
+            pending.extend(&element.children);
         }
     }
 
@@ -180,14 +296,7 @@ impl Checker<'_, '_, '_, '_> {
             Imported::Namespace => return,
         };
         let side = |assets: &Assets<'_>, scope: Scope<'_>| {
-            let Resolved::File { module, path } = assets.resolve(&import.source) else {
-                return None;
-            };
-            if !scope.has(module) {
-                return None;
-            }
-            let file = assets.js(&path)?;
-            let (path, file, class) = exported_class(assets, path, file, &name, 0)?;
+            let (path, file, class) = imported_class(assets, scope, &import.source, &name)?;
             Some((
                 members(assets, (path.clone(), file, class), patch.prototype),
                 path,
@@ -377,6 +486,24 @@ fn resolve(assets: &Assets<'_>, from: &Path, specifier: &str) -> Option<PathBuf>
         Resolved::Missing { .. } => None,
         Resolved::Unknown => assets.resolve_relative(from, specifier),
     }
+}
+
+/// The class an import names, when its module is in `scope`: the file that
+/// defines it and its local name there.
+fn imported_class(
+    assets: &Assets<'_>,
+    scope: Scope<'_>,
+    specifier: &str,
+    name: &str,
+) -> Option<(PathBuf, Rc<JsFile>, String)> {
+    let Resolved::File { module, path } = assets.resolve(specifier) else {
+        return None;
+    };
+    if !scope.has(module) {
+        return None;
+    }
+    let file = assets.js(&path)?;
+    exported_class(assets, path, file, name, 0)
 }
 
 /// The class a module exports as `name`, following re-exports: the file

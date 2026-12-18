@@ -280,6 +280,20 @@ pub enum Problem {
         /// The attributes no longer allowed, in the order they are written.
         attributes: Vec<String>,
     },
+    /// An OWL template of the module uses a directive the target's OWL
+    /// removed: the template does not compile.
+    OwlDirectiveGone {
+        /// The directive: `t-raw`.
+        directive: String,
+    },
+    /// An OWL component class of the module declares static `props` or
+    /// `defaultProps`, which the target's `Component` refuses.
+    OwlStaticProps {
+        /// The class, as the module names it.
+        class: String,
+        /// `props`, `defaultProps` or both, in that order.
+        members: Vec<String>,
+    },
     /// A web client module the module imports is gone: the module's code
     /// does not load.
     JsModuleGone {
@@ -535,6 +549,8 @@ pub enum ApiUse {
     OrmCall(ModelName),
     /// A `type="object"` button of a view calls it on the model.
     Button(ModelName),
+    /// A model class defines it, as an attribute or a method.
+    Define(ModelName),
     /// Any of these, in the module's tests.
     Test(Box<ApiUse>),
 }

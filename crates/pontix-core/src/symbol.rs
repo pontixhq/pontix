@@ -285,6 +285,9 @@ pub struct ModelDef {
     /// Where the class sets `_sql_constraints`, which Odoo 19 no longer
     /// reads.
     pub sql_constraints: Option<Location>,
+    /// Private attributes the class body sets (`_order = ...`,
+    /// `_table_query = ...`), each where it is first set.
+    pub attributes: Vec<(String, Location)>,
     /// Fields declared in the class body, in declaration order.
     pub fields: Vec<FieldDef>,
     /// Methods defined in the class body, in declaration order.
@@ -357,6 +360,7 @@ mod tests {
             auto: Written::Absent,
             table_query: false,
             sql_constraints: None,
+            attributes: Vec::new(),
             fields: vec![
                 char_field("customer_ref", 8),
                 char_field("customer_ref", 12),
