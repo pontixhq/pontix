@@ -66,4 +66,46 @@ pub struct Manifest {
     /// `countries`: country codes, as written. An `auto_install` module with
     /// countries is only installed for a company in one of them.
     pub countries: Vec<String>,
+    /// `assets`, bundle by bundle, in order. Entries Odoo would not read
+    /// the same way are left out.
+    pub assets: Vec<AssetEntry>,
+    /// The bundles `assets` lists, empty ones included.
+    pub asset_bundles: Vec<String>,
+}
+
+/// One entry of a manifest's `assets`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetEntry {
+    /// The bundle it is listed under: `web.assets_backend`.
+    pub bundle: String,
+    /// The line the bundle key is written on.
+    pub bundle_line: NonZeroU32,
+    /// What it does to the bundle.
+    pub directive: AssetDirective,
+    /// The file path or glob it adds, prepends or removes, or the bundle it
+    /// includes.
+    pub path: String,
+    /// For `before`, `after` and `replace`: the path it places relative to.
+    pub target: Option<String>,
+    /// The line the entry is written on.
+    pub line: NonZeroU32,
+}
+
+/// The directives of `ir.asset` (`odoo/addons/base/models/ir_asset.py`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetDirective {
+    /// A plain path: appended.
+    Append,
+    /// `('prepend', path)`.
+    Prepend,
+    /// `('include', bundle)`.
+    Include,
+    /// `('remove', path)`.
+    Remove,
+    /// `('before', target, path)`.
+    Before,
+    /// `('after', target, path)`.
+    After,
+    /// `('replace', target, path)`.
+    Replace,
 }

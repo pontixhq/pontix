@@ -1,12 +1,12 @@
 //! What the modules being upgraded need from their own manifest and files to
 //! load at all in the target version.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::Path;
 
-use pontix_core::{DiagnosticKind, Location, ModuleName, OdooVersion};
+use pontix_core::{AssetDirective, DiagnosticKind, Location, ModuleName, OdooVersion};
 use pontix_index::{AddonImport, Addons, Bound};
 
 use crate::{Evidence, Issue, Problem, Since};
@@ -25,11 +25,19 @@ const MIGRATION_RULE: &str = "odoo/modules/migration.py, MigrationManager";
 /// An import that finds nothing raises when the file runs.
 const IMPORT_RULE: &str = "Python import system: ImportError";
 
+/// Odoo raises when a `before`, `after`, `replace` or `remove` entry names
+/// a file the bundle does not have, and skips files that are not there.
+const ASSET_RULE: &str = "odoo/addons/base/models/ir_asset.py, AssetPaths.index and remove";
+
+/// The extensions Odoo treats as assets (`odoo/tools/constants.py`): a
+/// `before`, `after` or `replace` whose target has another one is skipped.
+const ASSET_EXTENSIONS: &[&str] = &["js", "css", "scss", "sass", "less", "xml"];
+
 /// Odoo reads a manifest with `ast.literal_eval`.
 const LITERAL_RULE: &str = "odoo/modules/module.py, load_manifest (ast.literal_eval)";
 
 pub(crate) fn check(source: &Addons, target: &Addons, upgrading: &[ModuleName]) -> Vec<Issue> {
-    let mut issues = Vec::new();
+    let mut issues = assets(source, target, upgrading);
     for module in &source.modules {
         if !upgrading.contains(&module.name) {
             continue;
@@ -195,6 +203,110 @@ fn stale_migrations(module: &Path, version: OdooVersion) -> Vec<String> {
         .collect();
     stale.sort();
     stale
+}
+
+/// What the modules being upgraded do in their manifest's `assets` with core
+/// files and bundles the target no longer has. Only what is sure counts: a
+/// file of a module that both versions have, other than those being
+/// upgraded, that the source has and the target does not; a bundle some
+/// such module declares in the source and none in the target. A module gone
+/// as a whole is `PTX-M001`'s.
+// shortcut: globs are skipped, and a target file is only looked for in its
+// module, not in the bundle: one that moved to another bundle still raises
+// in Odoo. Expand globs if clients write such targets.
+fn assets<'a>(source: &'a Addons, target: &'a Addons, upgrading: &[ModuleName]) -> Vec<Issue> {
+    let others = |addons: &'a Addons| -> Vec<&'a pontix_index::Module> {
+        let modules = addons.modules.iter();
+        modules
+            .filter(|module| !upgrading.contains(&module.name))
+            .collect()
+    };
+    let (before, after) = (others(source), others(target));
+    let bundles = |modules: &[&pontix_index::Module]| -> HashSet<String> {
+        let declared = modules
+            .iter()
+            .flat_map(|module| &module.manifest.asset_bundles);
+        declared.cloned().collect()
+    };
+    let (had, has) = (bundles(&before), bundles(&after));
+    let bundle_gone = |bundle: &str| had.contains(bundle) && !has.contains(bundle);
+    // Whether the file is there, for a path into a module of `modules`.
+    let file = |modules: &[&pontix_index::Module], path: &str| -> Option<bool> {
+        let path = path.trim_start_matches('/');
+        if path.contains(['*', '?', '[']) {
+            return None;
+        }
+        let addon = path.split('/').next()?;
+        let module = modules
+            .iter()
+            .find(|module| module.name.as_str() == addon)?;
+        Some(module.path.parent()?.join(path).is_file())
+    };
+    let file_gone =
+        |path: &str| file(&before, path) == Some(true) && file(&after, path) == Some(false);
+    let mut issues = Vec::new();
+    for module in &source.modules {
+        if !upgrading.contains(&module.name) {
+            continue;
+        }
+        let at = |line| Location::new(&module.manifest_path, line);
+        let mut keys = HashSet::new();
+        for entry in &module.manifest.assets {
+            let bundle = entry.bundle.clone();
+            if bundle_gone(&entry.bundle) && keys.insert(entry.bundle.as_str()) {
+                let problem = Problem::AssetBundleGone {
+                    bundle: bundle.clone(),
+                    included: false,
+                };
+                issues.push(issue(
+                    &module.name,
+                    &at(entry.bundle_line),
+                    problem,
+                    ASSET_RULE,
+                ));
+            }
+            let path = entry.path.clone();
+            let problem = match (entry.directive, &entry.target) {
+                (AssetDirective::Include, _) if bundle_gone(&entry.path) => {
+                    Problem::AssetBundleGone {
+                        bundle: path,
+                        included: true,
+                    }
+                }
+                (AssetDirective::Append | AssetDirective::Prepend, _) if file_gone(&path) => {
+                    Problem::AssetFileGone { bundle, path }
+                }
+                (AssetDirective::Remove, _) if file_gone(&path) => Problem::AssetTargetGone {
+                    bundle,
+                    directive: "remove",
+                    path,
+                },
+                (
+                    directive @ (AssetDirective::Before
+                    | AssetDirective::After
+                    | AssetDirective::Replace),
+                    Some(placed),
+                ) if file_gone(placed) && asset_extension(placed) => Problem::AssetTargetGone {
+                    bundle,
+                    directive: match directive {
+                        AssetDirective::Before => "before",
+                        AssetDirective::After => "after",
+                        _ => "replace",
+                    },
+                    path: placed.clone(),
+                },
+                _ => continue,
+            };
+            issues.push(issue(&module.name, &at(entry.line), problem, ASSET_RULE));
+        }
+    }
+    issues
+}
+
+/// Whether Odoo treats the path as an asset by its extension.
+fn asset_extension(path: &str) -> bool {
+    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
+    extension.is_some_and(|extension| ASSET_EXTENSIONS.contains(&extension))
 }
 
 fn issue(module: &ModuleName, at: &Location, problem: Problem, rule: &'static str) -> Issue {

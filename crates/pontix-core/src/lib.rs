@@ -27,7 +27,7 @@ pub use diagnostic::{Diagnostic, DiagnosticKind};
 pub use field_type::FieldType;
 pub use finding::{Basis, Category, CoreBasis, Finding, PtxCode, Severity, Suggestion};
 pub use js::{Imported, JsClass, JsExports, JsFile, JsImport, JsPatch, OwlTemplate};
-pub use manifest::{AutoInstall, Manifest, ModuleName};
+pub use manifest::{AssetDirective, AssetEntry, AutoInstall, Manifest, ModuleName};
 pub use resolve::ModelKind;
 pub use storage::Storage;
 pub use symbol::{

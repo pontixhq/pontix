@@ -126,7 +126,7 @@ Pontix looks for each of these before you install:
 | Odoo's list | Pontix |
 |---|---|
 | Invalid module dependencies | `PTX-M001`, and a manifest of another series (`PTX-M002`) |
-| Syntax changes: assets, OWL updates, `attrs` | OWL imports, templates and components (`PTX-J101` to `PTX-J302`). Asset declarations are not checked yet; `attrs` went away before 18.0, the first version Pontix reads |
+| Syntax changes: assets, OWL updates, `attrs` | Manifest `assets` that need core files or bundles gone from the target (`PTX-J401`, `PTX-J402`); OWL imports, templates and components (`PTX-J101` to `PTX-J302`). `attrs` went away before 18.0, the first version Pontix reads |
 | Standard fields, models and views gone or renamed | `PTX-F201`, `PTX-F202`, `PTX-M101`, `PTX-M102`, `PTX-R601` |
 | XPaths that moved or were removed from views | `PTX-X301`, and `PTX-J202` for OWL templates |
 | Methods renamed or removed | `PTX-P401` to `PTX-P404`, `PTX-A101` |

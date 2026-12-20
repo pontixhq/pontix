@@ -7,7 +7,9 @@
 
 use std::path::Path;
 
-use pontix_core::{AutoInstall, Diagnostic, DiagnosticKind, Manifest, ModuleName};
+use pontix_core::{
+    AssetDirective, AssetEntry, AutoInstall, Diagnostic, DiagnosticKind, Manifest, ModuleName,
+};
 use ruff_python_ast::{Expr, ExprList, ExprSet, ExprTuple, Operator, UnaryOp};
 use ruff_python_parser::parse_expression;
 use ruff_text_size::{Ranged, TextRange};
@@ -46,6 +48,12 @@ pub fn parse_manifest(file: &Path, source: &str) -> ManifestFile {
                         {
                             manifest.version_line = Some(source_file.location(key.start()).line);
                         }
+                        if let Expr::StringLiteral(name) = key
+                            && name.value.to_str() == "assets"
+                        {
+                            (manifest.assets, manifest.asset_bundles) =
+                                assets(&source_file, &item.value);
+                        }
                         if read_key(&mut manifest, key, &item.value).is_none() {
                             let range = TextRange::new(key.start(), item.value.end());
                             out.diagnostics.push(
@@ -67,6 +75,60 @@ pub fn parse_manifest(file: &Path, source: &str) -> ManifestFile {
         ),
     }
     out
+}
+
+/// The entries of `assets` Odoo reads: a dict of bundle names to lists of
+/// paths and directive tuples. Anything of another shape is left out, as
+/// Pontix only reports what it is sure Odoo does with it.
+fn assets(source_file: &SourceFile, value: &Expr) -> (Vec<AssetEntry>, Vec<String>) {
+    let Expr::Dict(dict) = value else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut out = Vec::new();
+    let mut bundles = Vec::new();
+    for item in &dict.items {
+        let (Some(Expr::StringLiteral(bundle)), Expr::List(ExprList { elts, .. })) =
+            (item.key.as_ref(), &item.value)
+        else {
+            continue;
+        };
+        let bundle_line = source_file.location(bundle.start()).line;
+        bundles.push(bundle.value.to_str().to_string());
+        for entry in elts {
+            let line = source_file.location(entry.start()).line;
+            let (directive, target, path) = match entry {
+                Expr::StringLiteral(path) => (AssetDirective::Append, None, path.value.to_str()),
+                Expr::Tuple(ExprTuple { elts, .. }) | Expr::List(ExprList { elts, .. }) => {
+                    let parts: Option<Vec<&str>> = elts.iter().map(string).collect();
+                    match parts.as_deref() {
+                        Some(["prepend", path]) => (AssetDirective::Prepend, None, *path),
+                        Some(["include", path]) => (AssetDirective::Include, None, *path),
+                        Some(["remove", path]) => (AssetDirective::Remove, None, *path),
+                        Some(["before", target, path]) => {
+                            (AssetDirective::Before, Some(*target), *path)
+                        }
+                        Some(["after", target, path]) => {
+                            (AssetDirective::After, Some(*target), *path)
+                        }
+                        Some(["replace", target, path]) => {
+                            (AssetDirective::Replace, Some(*target), *path)
+                        }
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            out.push(AssetEntry {
+                bundle: bundle.value.to_str().to_string(),
+                bundle_line,
+                directive,
+                path: path.to_string(),
+                target: target.map(str::to_string),
+                line,
+            });
+        }
+    }
+    (out, bundles)
 }
 
 /// Stores one key of the manifest. `None` means a key Pontix reads holds a
@@ -250,6 +312,8 @@ mod tests {
                 auto_install: AutoInstall::When(modules(&["sale"])),
                 external_python: vec!["openupgradelib".to_string()],
                 countries: vec!["id".to_string()],
+                assets: Vec::new(),
+                asset_bundles: Vec::new(),
             })
         );
     }

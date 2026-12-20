@@ -196,6 +196,37 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 "Manifest version {written} is not a {target} version: Odoo skips the module without an error."
             ),
         ),
+        Problem::AssetTargetGone {
+            bundle,
+            directive,
+            path,
+        } => plain(
+            PtxCode::J401,
+            format!("{bundle} {path}"),
+            format!(
+                "The {directive} entry of bundle {bundle} points to {path}, which {target} no longer has: Odoo stops building the bundle (file not found in bundle), and what loads it fails."
+            ),
+        ),
+        Problem::AssetFileGone { bundle, path } => plain(
+            PtxCode::J402,
+            format!("{bundle} {path}"),
+            format!(
+                "Bundle {bundle} gets {path}, which {target} no longer has: the file is missing from the bundle."
+            ),
+        ),
+        Problem::AssetBundleGone { bundle, included } => plain(
+            PtxCode::J402,
+            bundle.clone(),
+            if *included {
+                format!(
+                    "The included bundle {bundle} is no longer declared in {target}: nothing is included."
+                )
+            } else {
+                format!(
+                    "Bundle {bundle} is no longer declared in {target}: nothing loads what the module adds to it."
+                )
+            },
+        ),
         Problem::StaleMigration { version } => plain(
             PtxCode::M003,
             issue.module.to_string(),

@@ -96,6 +96,13 @@ pub enum PtxCode {
     /// A member a `patch()` of the module overrides is gone from the class
     /// it patches: the patch adds it, and the web client never calls it.
     J301,
+    /// A manifest `assets` entry places or removes relative to a core file
+    /// the target no longer has: Odoo stops building the bundle.
+    J401,
+    /// A manifest `assets` entry adds a core file the target no longer has,
+    /// or adds to or includes a core bundle the target no longer declares:
+    /// what it adds is never loaded.
+    J402,
     /// An OWL component class declares static `props` or `defaultProps`,
     /// which the target's `Component` refuses: creating it throws.
     J302,
@@ -166,6 +173,8 @@ impl PtxCode {
             Self::J301 => "PTX-J301",
             Self::J203 => "PTX-J203",
             Self::J302 => "PTX-J302",
+            Self::J401 => "PTX-J401",
+            Self::J402 => "PTX-J402",
             Self::R601 => "PTX-R601",
             Self::R602 => "PTX-R602",
             Self::X301 => "PTX-X301",
@@ -192,6 +201,7 @@ impl PtxCode {
             | Self::A103
             | Self::A105
             | Self::J301
+            | Self::J402
             | Self::T802
             | Self::R602
             | Self::M104
@@ -216,6 +226,7 @@ impl PtxCode {
             | Self::A103
             | Self::A105
             | Self::J301
+            | Self::J402
             | Self::X306 => Category::Behavior,
             Self::M003 => Category::Housekeeping,
             _ => Category::CodeBreak,

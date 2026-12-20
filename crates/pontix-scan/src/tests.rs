@@ -3937,3 +3937,141 @@ fn base_model_names_the_target_no_longer_reads_are_reported() {
         ]
     );
 }
+
+#[test]
+fn manifest_assets_that_need_what_the_target_no_longer_has() {
+    use pontix_core::{OdooVersion, PtxCode};
+
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let write = |relative: &str, content: &str| {
+        let path = dir.path().join(relative);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("directories");
+        std::fs::write(path, content).expect("a file");
+    };
+    for (list, version, files, bundles) in [
+        (
+            "19",
+            "19.0",
+            &["a.js", "old.js", "old.scss", "old.txt", "keep.scss"][..],
+            "'web.assets_backend': ['web/static/src/a.js'], 'web.old_tests': []",
+        ),
+        (
+            "20",
+            "20.0",
+            &["a.js", "keep.scss"][..],
+            "'web.assets_backend': ['web/static/src/a.js']",
+        ),
+    ] {
+        write(
+            &format!("core{list}/base/__manifest__.py"),
+            &format!("{{'name': 'B', 'version': '{version}.1.0'}}"),
+        );
+        write(
+            &format!("core{list}/web/__manifest__.py"),
+            &format!(
+                "{{'name': 'W', 'version': '{version}.1.0', 'depends': ['base'], 'assets': {{{bundles}}}}}"
+            ),
+        );
+        for file in files {
+            write(&format!("core{list}/web/static/src/{file}"), "");
+        }
+    }
+    write(
+        "custom/custom_ui/__manifest__.py",
+        "{'name': 'C', 'version': '19.0.1.0.0', 'depends': ['web'], 'assets': {\n\
+         'web.assets_backend': [\n\
+         ('after', 'web/static/src/old.js', 'custom_ui/static/src/x.js'),\n\
+         ('before', '/web/static/src/old.scss', 'custom_ui/static/src/x.scss'),\n\
+         ('replace', 'web/static/src/keep.scss', 'custom_ui/static/src/y.scss'),\n\
+         ('after', 'web/static/src/old.txt', 'custom_ui/static/src/z.js'),\n\
+         ('remove', 'web/static/src/old.js'),\n\
+         ('remove', 'web/static/src/**/old*.js'),\n\
+         'web/static/src/old.scss',\n\
+         ('prepend', 'web/static/src/a.js'),\n\
+         ('include', 'web.old_tests'),\n\
+         ('include', 'web.assets_backend'),\n\
+         ('after', 'other_addon/static/src/gone.js', 'custom_ui/static/src/w.js'),\n\
+         ('after', 'custom_ui/static/src/x.js', 'custom_ui/static/src/v.js'),\n\
+         'https://cdn.example.com/lib.js',\n\
+         ('replace', 'web/static/src/old.js'),\n\
+         ('after', 'web/static/src/old.js', 'x', 'y'),\n\
+         ('unknown', 'web/static/src/old.js'),\n\
+         ],\n\
+         'web.old_tests': ['custom_ui/static/tests/t.js'],\n\
+         'custom_ui.own': True,\n\
+         }}",
+    );
+    write(
+        "odd/odd_ui/__manifest__.py",
+        "{'name': 'O', 'version': '19.0.1.0.0', 'depends': ['web'], 'assets': True}",
+    );
+    let source = pontix_index::scan(
+        &[
+            dir.path().join("core19"),
+            dir.path().join("custom"),
+            dir.path().join("odd"),
+        ],
+        OdooVersion::V19,
+    );
+    let target = pontix_index::scan(
+        &[
+            dir.path().join("core20"),
+            dir.path().join("custom"),
+            dir.path().join("odd"),
+        ],
+        OdooVersion::V20,
+    );
+    let modules = [ModuleName::new("custom_ui"), ModuleName::new("odd_ui")];
+    let scan = scan(&source, &target, &modules, &[]);
+    let report = report(&scan);
+    let mut found: Vec<(PtxCode, String, u32)> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code.as_str().starts_with("PTX-J4"))
+        .flat_map(|finding| {
+            finding
+                .locations
+                .iter()
+                .map(|at| (finding.code, finding.subject.clone(), at.line.get()))
+        })
+        .collect();
+    found.sort();
+    // The replaced keep.scss stays, old.txt is no asset, the glob and the
+    // URL are not followed, other_addon is unknown, custom_ui is the
+    // module's own, a malformed entry is left out, and `assets: True` is
+    // not read.
+    assert_eq!(
+        found,
+        [
+            (
+                PtxCode::J401,
+                "web.assets_backend /web/static/src/old.scss".to_string(),
+                4
+            ),
+            (
+                PtxCode::J401,
+                "web.assets_backend web/static/src/old.js".to_string(),
+                3
+            ),
+            (
+                PtxCode::J401,
+                "web.assets_backend web/static/src/old.js".to_string(),
+                7
+            ),
+            (
+                PtxCode::J402,
+                "web.assets_backend web/static/src/old.scss".to_string(),
+                9
+            ),
+            (PtxCode::J402, "web.old_tests".to_string(), 11),
+            (PtxCode::J402, "web.old_tests".to_string(), 20),
+        ]
+    );
+    // Nothing else about the manifests changes.
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|finding| finding.code != PtxCode::M005)
+    );
+}

@@ -375,6 +375,33 @@ pub enum Problem {
         /// The method.
         method: String,
     },
+    /// A manifest `assets` entry places or removes relative to a core file
+    /// the source has and the target does not: Odoo stops building the
+    /// bundle ("not found in bundle").
+    AssetTargetGone {
+        /// The bundle.
+        bundle: String,
+        /// `before`, `after`, `replace` or `remove`.
+        directive: &'static str,
+        /// The core file.
+        path: String,
+    },
+    /// A manifest `assets` entry adds a core file the source has and the
+    /// target does not: it is missing from the bundle.
+    AssetFileGone {
+        /// The bundle.
+        bundle: String,
+        /// The core file.
+        path: String,
+    },
+    /// A manifest `assets` key, or an `include`, names a bundle the source
+    /// declares and the target does not: nothing loads what it adds.
+    AssetBundleGone {
+        /// The bundle.
+        bundle: String,
+        /// Named by an `include` rather than as a key.
+        included: bool,
+    },
     /// The manifest version is of another series than the target: Odoo
     /// treats the module as not installable, with only a log warning.
     ManifestVersion {
