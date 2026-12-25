@@ -336,6 +336,7 @@ pontix plan ... --format json --output pontix.json --fail-on error
 ## PTX codes
 
 The severity is the one a finding gets when the upgrade causes it.
+[Fixing PTX codes](codes.md) says what to do about each one.
 
 | Code | Severity | What it means |
 | --- | --- | --- |

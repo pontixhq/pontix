@@ -4,6 +4,8 @@ Pontix analyses custom Odoo modules and predicts what will break, and why,
 when you upgrade to a new Odoo version, with evidence from the target Odoo
 source.
 
+Guides, and a fix for every finding: **https://pontixhq.github.io/docs/**
+
 > Status: early development. Being tested on real migrations before a
 > first release.
 
