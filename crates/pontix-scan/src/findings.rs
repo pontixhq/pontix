@@ -401,6 +401,7 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
             model,
             how,
             renamed,
+            elsewhere,
         } => Classified {
             suggestion: renamed.as_ref().map(|renamed| Suggestion {
                 rename_to: renamed.to.to_string(),
@@ -415,13 +416,21 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                     PtxCode::M101
                 },
                 model.to_string(),
-                format!(
-                    "Model {model} does not exist in {target} ({}).{}",
-                    model_use(how),
-                    model_note(version, model.as_str())
-                        .map(|note| format!(" {note}"))
-                        .unwrap_or_default()
-                ),
+                if elsewhere.is_empty() {
+                    format!(
+                        "Model {model} does not exist in {target} ({}).{}",
+                        model_use(how),
+                        model_note(version, model.as_str())
+                            .map(|note| format!(" {note}"))
+                            .unwrap_or_default()
+                    )
+                } else {
+                    format!(
+                        "Model {model} is defined by {} in {target}, which is not installed with this module ({}): add it to depends, or see why it cannot be installed.",
+                        either(elsewhere),
+                        model_use(how),
+                    )
+                },
             )
         },
         Problem::ModelNameTaken { model } => plain(
@@ -784,6 +793,7 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
             field,
             storage,
             renamed,
+            elsewhere,
         } => {
             let subject = match field {
                 Some(field) => format!("{model}.{field}"),
@@ -800,6 +810,10 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
             // A schema change seen in the source, not data seen lost: Pontix
             // does not read the upgrade scripts that may move the data.
             let message = match &successor {
+                _ if !elsewhere.is_empty() => format!(
+                    "{what} goes away in {target} unless {} is installed, which has it there: otherwise its data is lost unless an upgrade script moves it.",
+                    either(elsewhere),
+                ),
                 Some(successor) => format!(
                     "{what} goes away in {target}; {successor} probably takes its place, and Odoo's upgrade scripts usually move the data: check that they do."
                 ),
@@ -846,6 +860,12 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
 pub(crate) fn only_renamed(from: &[String], to: &[String]) -> bool {
     let stars = |name: &String| name.chars().take_while(|c| *c == '*').count();
     from.len() == to.len() && from.iter().zip(to).all(|(a, b)| stars(a) == stars(b))
+}
+
+/// `module a`, or `module a or b`.
+fn either(modules: &[ModuleName]) -> String {
+    let names: Vec<&str> = modules.iter().map(ModuleName::as_str).collect();
+    format!("module {}", names.join(" or "))
 }
 
 fn model_use(how: &ModelUse) -> String {
@@ -970,6 +990,7 @@ mod tests {
                 model: ModelName::new(model),
                 how: ModelUse::Record,
                 renamed: None,
+                elsewhere: vec![],
             },
             since: Since::Upgrade,
             evidence: Evidence::default(),

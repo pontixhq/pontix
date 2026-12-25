@@ -25,9 +25,10 @@ pub use findings::{NOT_COVERED, Report, report};
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
     ChangeSet, CodeUse, Confidence, ConfigKind, DiagnosticKind, FieldName, FieldType, Location,
-    ModelName, ModuleName, RefKind, Rename, Storage,
+    ModelKind, ModelName, ModuleName, RefKind, Rename, Storage,
 };
 use pontix_index::{Addons, InstallOptions, Installation, install_with};
 
@@ -157,6 +158,9 @@ pub enum Problem {
         how: ModelUse,
         /// The model it was probably renamed or merged into.
         renamed: Option<Renamed<ModelName>>,
+        /// The modules of the target that define it, none of which this one
+        /// installs.
+        elsewhere: Vec<ModuleName>,
     },
     /// A field path goes through a field that does not exist.
     FieldGone {
@@ -462,6 +466,9 @@ pub enum Problem {
         storage: Storage,
         /// What it was probably renamed to: model and field.
         renamed: Option<Renamed<(ModelName, Option<FieldName>)>>,
+        /// The modules of the target that have it still, none of which the
+        /// upgrade installs.
+        elsewhere: Vec<ModuleName>,
     },
     /// Core no longer accepts selection keys that stored rows may hold.
     SelectionKeysGone {
@@ -735,6 +742,7 @@ pub fn scan_with(
         })
         .collect();
     let mut issues = check::check(&check::Versions {
+        addons: target,
         source: check::Side::new(&full_source, &core_source, &source.framework),
         target: check::Side::new(&full_target, &core_target, &target.framework),
         upgrading,
@@ -742,11 +750,26 @@ pub fn scan_with(
         scopes: &scopes,
     });
     issues.extend(manifest::check(source, target, upgrading));
-    issues.extend(data::check(&changes, &core_source));
+    issues.extend(data::check(&changes, &core_source, target, upgrading));
     issues.sort_by(|a, b| {
         (&a.module, &a.at.file, a.at.line).cmp(&(&b.module, &b.at.file, b.at.line))
     });
     Scan { issues, changes }
+}
+
+/// The modules of `addons` that define `model`, each with where, by name.
+fn defining<'a>(addons: &'a Addons, model: &ModelName) -> BTreeMap<&'a ModuleName, &'a Location> {
+    let mut found = BTreeMap::new();
+    for module in &addons.modules {
+        for def in &module.models {
+            if model_kind(def, addons.version) != ModelKind::Extension
+                && *model_name(def, addons.version) == *model
+            {
+                found.entry(&module.name).or_insert(&def.location);
+            }
+        }
+    }
+    found
 }
 
 /// Modules gone from the target that one of its folders likely continues

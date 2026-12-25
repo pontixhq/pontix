@@ -457,6 +457,7 @@ fn finds_each_kind_of_breakage_with_its_evidence() {
                     model: name("sale.legacy"),
                     how: ModelUse::Comodel(FieldName::new("legacy_id")),
                     renamed: None,
+                    elsewhere: vec![],
                 },
                 Since::Upgrade,
             ),
@@ -526,6 +527,7 @@ fn finds_each_kind_of_breakage_with_its_evidence() {
                     model: name("sale.legacy"),
                     how: ModelUse::Inherit,
                     renamed: None,
+                    elsewhere: vec![],
                 },
                 Since::Upgrade,
             ),
@@ -1024,6 +1026,7 @@ fn checks_views_records_and_external_ids_in_data_files() {
                     model: name("sale.legacy"),
                     how: ModelUse::Record,
                     renamed: None,
+                    elsewhere: vec![],
                 },
             ),
             gone(MINE, 12),
@@ -1052,6 +1055,7 @@ fn reports_manifest_versions_and_what_core_does_to_data() {
         field: field.map(FieldName::new),
         storage: Storage::Column,
         renamed: None,
+        elsewhere: vec![],
     };
     assert_eq!(
         data,
@@ -1273,6 +1277,7 @@ fn code_and_tests_report_only_what_existed_before() {
                     model: name("sale.legacy"),
                     how: ModelUse::Code,
                     renamed: None,
+                    elsewhere: vec![],
                 }
             ),
             (
@@ -4276,5 +4281,89 @@ fn stored_relations_to_a_model_that_is_gone_hold_ids_of_it() {
                 Some("sale.after")
             ),
         ]
+    );
+}
+
+#[test]
+fn a_model_or_field_that_moved_to_a_module_nothing_installs_is_named_with_it() {
+    use pontix_core::{Basis, PtxCode, Severity};
+
+    let mut target = target();
+    let mut hidden = field("legacy/models.py", "fax", FieldType::Char, None, 9);
+    hidden.attrs.compute = Written::Value("_compute_fax".to_string());
+    target.modules.push(module(
+        "sale_kept",
+        &["sale"],
+        None,
+        vec![
+            model(
+                "sale_kept/models.py",
+                "sale.legacy",
+                Inherit::Absent,
+                vec![],
+                vec![],
+            ),
+            model(
+                "sale_kept/models.py",
+                "sale.order",
+                extends("sale.order"),
+                vec![field(
+                    "sale_kept/models.py",
+                    "note",
+                    FieldType::Char,
+                    None,
+                    8,
+                )],
+                vec![],
+            ),
+            // Computed there: it keeps none of the old values.
+            model(
+                "sale_kept/models.py",
+                "res.partner",
+                extends("res.partner"),
+                vec![hidden],
+                vec![],
+            ),
+        ],
+    ));
+    let report = report(&scan(
+        &source(),
+        &target,
+        &[ModuleName::new("custom_sale")],
+        &[],
+    ));
+    let find = |code, subject: &str| {
+        report
+            .findings
+            .iter()
+            .find(|finding| finding.code == code && finding.subject == subject)
+    };
+    let model = find(PtxCode::M101, "sale.legacy").expect("the model finding");
+    assert_eq!(model.severity, Severity::Error);
+    assert!(
+        model.message.starts_with(
+            "Model sale.legacy is defined by module sale_kept in 19.0, which is not installed with this module"
+        ),
+        "{}",
+        model.message
+    );
+    assert!(matches!(&model.basis, Basis::Core(core) if core.after().is_some()));
+    // Its table comes back with the module, ids included.
+    assert_eq!(find(PtxCode::D905, "sale.order.legacy_id"), None);
+    for subject in ["sale.legacy", "sale.order.note"] {
+        let data = find(PtxCode::D901, subject).expect("the data finding");
+        assert_eq!(data.severity, Severity::Warning);
+        assert!(
+            data.message
+                .contains("goes away in 19.0 unless module sale_kept is installed"),
+            "{}",
+            data.message
+        );
+    }
+    let fax = find(PtxCode::D901, "res.partner.fax").expect("the fax finding");
+    assert!(
+        fax.message.contains("finds nothing that takes its place"),
+        "{}",
+        fax.message
     );
 }

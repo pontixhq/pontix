@@ -14,7 +14,7 @@ use pontix_core::{
 use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
 use pontix_index::views::{self, Located, Views};
-use pontix_index::{Framework, Installation, Lookup, Module};
+use pontix_index::{Addons, Framework, Installation, Lookup, Module};
 use pontix_parsers::ViewSchema;
 
 use crate::findings::only_renamed;
@@ -23,7 +23,7 @@ use crate::path::{Scope, Walk, lookup, reach, walk};
 mod code;
 mod js;
 mod qweb;
-use crate::{ApiUse, Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since};
+use crate::{ApiUse, Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since, defining};
 
 /// Where Odoo 19 names a class's model: only a string `_inherit` becomes
 /// `_name`, otherwise the name comes from the class name. Odoo 18 used a
@@ -174,6 +174,8 @@ pub(crate) type Scopes =
 
 /// Both versions and what is checked between them.
 pub(crate) struct Versions<'s, 'i, 'a> {
+    /// Every module the target's folders hold, installed or not.
+    pub(crate) addons: &'a Addons,
     pub(crate) source: Side<'i, 'a>,
     pub(crate) target: Side<'i, 'a>,
     pub(crate) upgrading: &'s [ModuleName],
@@ -1191,7 +1193,10 @@ impl Checker<'_, '_, '_, '_> {
             return;
         }
         let existed = source.defines(model, self.scope.0);
-        let renamed = existed
+        // A model that moved to a module this one does not install keeps its
+        // name: nothing was renamed.
+        let elsewhere = defining(self.versions.addons, model);
+        let renamed = (existed && elsewhere.is_empty())
             .then(|| {
                 self.versions
                     .changes
@@ -1223,11 +1228,12 @@ impl Checker<'_, '_, '_, '_> {
                 model: model.clone(),
                 how,
                 renamed,
+                elsewhere: elsewhere.keys().copied().cloned().collect(),
             },
             since(existed),
             Evidence {
                 before,
-                after: None,
+                after: elsewhere.into_values().next().cloned(),
                 rule: None,
             },
         );
@@ -1263,8 +1269,10 @@ impl Checker<'_, '_, '_, '_> {
         let Some(view) = source.models.get(model) else {
             return;
         };
-        // Odoo empties the table of a transient model by itself.
-        if view.base == ModelBase::Transient {
+        // Odoo empties the table of a transient model by itself, and one that
+        // moved to another module keeps its ids.
+        if view.base == ModelBase::Transient || !defining(self.versions.addons, comodel).is_empty()
+        {
             return;
         }
         let Some(whole) = view.field(&field.name) else {

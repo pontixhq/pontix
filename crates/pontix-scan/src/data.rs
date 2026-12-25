@@ -4,16 +4,32 @@
 
 use std::collections::BTreeMap;
 
+use pontix_core::resolve::model_name;
+use pontix_core::storage::storage;
 use pontix_core::{
-    Change, ChangeSet, Confidence, Location, ModelBase, ModelName, ModuleName, Rename,
+    Change, ChangeSet, Confidence, FieldName, Location, ModelBase, ModelName, ModuleName, Rename,
 };
-use pontix_index::Installation;
 use pontix_index::registry::{self, ModelView};
+use pontix_index::{Addons, Installation};
 
-use crate::{Evidence, Issue, Problem, Renamed, Since};
+use crate::{Evidence, Issue, Problem, Renamed, Since, defining};
 
-pub(crate) fn check(changes: &ChangeSet, core: &Installation<'_>) -> Vec<Issue> {
+/// `target` holds every module of the target's folders, installed or not.
+pub(crate) fn check(
+    changes: &ChangeSet,
+    core: &Installation<'_>,
+    target: &Addons,
+    upgrading: &[ModuleName],
+) -> Vec<Issue> {
     let models = registry::models(core);
+    // A copy of a module being upgraded proves nothing about core.
+    let names = |found: BTreeMap<&ModuleName, &Location>| -> Vec<ModuleName> {
+        found
+            .into_keys()
+            .filter(|name| !upgrading.contains(name))
+            .cloned()
+            .collect()
+    };
     let mut issues = Vec::new();
     for change in &changes.changes {
         let (model, before, after, problem) = match change {
@@ -48,6 +64,12 @@ pub(crate) fn check(changes: &ChangeSet, core: &Installation<'_>) -> Vec<Issue> 
                     model: model.clone(),
                     field: Some(field.clone()),
                     storage: *storage,
+                    // Under its new name it is still in core.
+                    elsewhere: if renamed.is_some() {
+                        Vec::new()
+                    } else {
+                        names(declaring(target, model, field))
+                    },
                     renamed,
                 };
                 (model, before, None, problem)
@@ -65,6 +87,7 @@ pub(crate) fn check(changes: &ChangeSet, core: &Installation<'_>) -> Vec<Issue> 
                     field: Some(field.clone()),
                     storage: *from,
                     renamed: None,
+                    elsewhere: Vec::new(),
                 };
                 (model, before, Some(after), problem)
             }
@@ -85,11 +108,14 @@ pub(crate) fn check(changes: &ChangeSet, core: &Installation<'_>) -> Vec<Issue> 
                     }),
                     _ => None,
                 });
+                // One that moved to another module kept its name.
+                let elsewhere = names(defining(target, model));
                 let problem = Problem::DataGone {
                     model: model.clone(),
                     field: None,
                     storage: pontix_core::Storage::Column,
-                    renamed,
+                    renamed: renamed.filter(|_| elsewhere.is_empty()),
+                    elsewhere,
                 };
                 (model, before, None, problem)
             }
@@ -147,6 +173,31 @@ pub(crate) fn check(changes: &ChangeSet, core: &Installation<'_>) -> Vec<Issue> 
         });
     }
     issues
+}
+
+/// The modules that declare a stored field `field` on `model`, each with
+/// where.
+fn declaring<'a>(
+    addons: &'a Addons,
+    model: &ModelName,
+    field: &FieldName,
+) -> BTreeMap<&'a ModuleName, &'a Location> {
+    let mut found = BTreeMap::new();
+    for module in &addons.modules {
+        for def in &module.models {
+            if *model_name(def, addons.version) != *model {
+                continue;
+            }
+            for declared in def.fields.iter().filter(|declared| declared.name == *field) {
+                if storage(&declared.field_type, &declared.attrs, Some(true)).holds_data()
+                    == Some(true)
+                {
+                    found.entry(&module.name).or_insert(&declared.location);
+                }
+            }
+        }
+    }
+    found
 }
 
 fn transient(models: &BTreeMap<ModelName, ModelView<'_>>, model: &ModelName) -> bool {
