@@ -116,6 +116,21 @@ fn modules(changes: &[Change], target_had_module: impl Fn(&ModuleName) -> bool) 
         .collect()
 }
 
+/// How much of the old model's fields another model must share, in percent,
+/// to back what references suggest.
+const SHARED_ENOUGH: u8 = 20;
+
+/// How many swapped references suggest a rename on their own, to a model the
+/// target adds. One is a coincidence as often as not: from 18.0 to 19.0,
+/// `sale.order.line` lost its field to `sale.order.option` and gained one to
+/// `event.slot`.
+const SWAPS_TO_NEW: u32 = 2;
+
+/// The same for a model the source already had, which gains references for
+/// reasons of its own: 3 models lost a field to `stock.valuation.layer` and
+/// gained one to `account.move`, which does not continue it.
+const SWAPS_TO_KEPT: u32 = 4;
+
 /// A removed model and the model that continues it, matched by fields that
 /// now point to the new one, by references swapped from one to the other,
 /// and by the field names they share. The new model is usually added; it may
@@ -176,14 +191,19 @@ fn models(
             }
             let references = count + swaps;
             let percent = shared.unwrap_or(0);
-            let confidence = if references > 0 && percent >= 30 || percent >= 70 || references >= 3
-            {
-                Confidence::High
-            } else if references > 0 || percent >= 50 {
-                Confidence::Medium
-            } else {
-                continue;
-            };
+            // A field dropped and another added on the same model may have
+            // nothing to do with each other, all the more when many models
+            // point at the other one anyway, as they do at `account.move`.
+            let backed = count > 0 || percent >= SHARED_ENOUGH;
+            let swaps_alone = if merged { SWAPS_TO_KEPT } else { SWAPS_TO_NEW };
+            let confidence =
+                if references > 0 && percent >= 30 || percent >= 70 || backed && references >= 3 {
+                    Confidence::High
+                } else if backed && references > 0 || swaps >= swaps_alone || percent >= 50 {
+                    Confidence::Medium
+                } else {
+                    continue;
+                };
             let similar = similarity(from.as_str(), to.as_str());
             if similar >= 50 {
                 evidence.push(Evidence::SimilarName(similar));
@@ -191,7 +211,7 @@ fn models(
             let strength = references * 100 + u32::from(percent) + u32::from(similar) / 10;
             scored.push(ModelPair {
                 confidence,
-                structural: !merged && percent >= 20,
+                structural: !merged && percent >= SHARED_ENOUGH,
                 strength,
                 from,
                 to,

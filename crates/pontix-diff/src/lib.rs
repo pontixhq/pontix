@@ -830,6 +830,67 @@ mod tests {
         );
     }
 
+    /// The model renames `diff` finds when on `swaps` models a field to
+    /// `old.model` gives way to one to `other`, new or already there.
+    fn renames_after_swaps(swaps: u32, other_is_new: bool) -> Vec<(Confidence, bool)> {
+        let addons = |version, comodel: &str, models: &[&str]| {
+            let users = (0..swaps).map(|n| {
+                model(
+                    &format!("user.{n}"),
+                    Inherit::Absent,
+                    vec![field(
+                        &format!("{}_id", comodel.replace('.', "_")),
+                        FieldType::Many2one,
+                        Some(comodel),
+                        n + 1,
+                    )],
+                    vec![],
+                )
+            });
+            let models = models
+                .iter()
+                .map(|name| model(name, Inherit::Absent, vec![], vec![]))
+                .chain(users)
+                .collect();
+            Addons {
+                version,
+                diagnostics: Vec::new(),
+                framework: Default::default(),
+                modules: vec![module("base", &[], models)],
+            }
+        };
+        let before: &[&str] = if other_is_new {
+            &["old.model"]
+        } else {
+            &["old.model", "other"]
+        };
+        let (source, target) = (
+            addons(OdooVersion::V18, "old.model", before),
+            addons(OdooVersion::V19, "other", &["other"]),
+        );
+        let base = [ModuleName::new("base")];
+        diff(&install(&source, &base, &[]), &install(&target, &base, &[]))
+            .renames
+            .into_iter()
+            .filter_map(|rename| match rename {
+                Rename::Model {
+                    confidence, merged, ..
+                } => Some((confidence, merged)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn swapped_references_alone_suggest_a_rename_only_when_there_are_enough() {
+        // A coincidence, like `sale.order.option` and `event.slot`.
+        assert_eq!(renames_after_swaps(1, true), []);
+        assert_eq!(renames_after_swaps(2, true), [(Confidence::Medium, false)]);
+        // Like `stock.valuation.layer` and `account.move`.
+        assert_eq!(renames_after_swaps(3, false), []);
+        assert_eq!(renames_after_swaps(4, false), [(Confidence::Medium, true)]);
+    }
+
     #[test]
     fn a_name_with_a_word_added_is_a_weaker_rename_than_one_with_a_word_dropped() {
         let one = |fields: Vec<FieldDef>| {

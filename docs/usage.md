@@ -253,7 +253,8 @@ sale_mrp_bom
   data it sees lost: Odoo's own upgrade scripts, which Pontix does not
   read, may move or convert the data first. A column or table that goes
   away is a warning when Pontix finds nothing taking its place, and info
-  when it finds a likely successor (shown as the suggestion). They never
+  when it finds a likely successor (a `high` or `medium` suggestion; a
+  weaker hint does not lower the warning). They never
   fail a run with `--fail-on`. By default the text report counts them
   per module and code:
 
@@ -379,7 +380,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-X305 | error | A view of a type Odoo checks against its RelaxNG schema (search, list, graph, pivot, calendar, activity) carries an attribute the target schema no longer allows on that element, such as `<group expand>` in a search view in 19.0: Odoo refuses the view. One finding per element, naming every attribute that is gone. The view's own elements and the content inheriting views add count; elements a spec only locates do not. |
 | PTX-X306 | error | A QWeb template (a `<template>`, or a view whose root is `<t>`) uses a directive the source's `ir.qweb` compiles and the target's no longer does, such as `t-esc` and `t-raw` in 20.0: Odoo only logs it as unknown and renders nothing for it, so the report or page loses that content without an error. The fix is `t-out`. Odoo 20.0's `upgrade_code` (`owl3-migration`) rewrites `t-esc` only in `static/` files, so these templates are left to you, and it never rewrites `t-raw`. Directives an inheriting template sets with `<attribute name="t-esc">` count; a `t-esc` a spec only matches on does not. Views the web client renders (kanban and the like) are not checked here. |
 | PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. Records are found through `env.ref()`, and reports through `_get_report_from_name()` or rendered by reference (see `PTX-R601`), with a literal name or a name the file binds to one literal. One finding per module. |
-| PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. Info when a likely successor is found (the suggestion): the upgrade scripts usually move the data there. |
+| PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. Info when a likely successor is found (a `high` or `medium` suggestion): the upgrade scripts usually move the data there. |
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
 | PTX-D903 | warning | A stored field changes type: its data must be converted. |
 | PTX-D904 | warning | The module finds a decimal precision by a name (`digits="..."`, `precision_get("...")`) that no module declares in 19.0 any more: Odoo rounds with 2 digits instead, without a warning. When a record with the same external id is still there under another name, the message gives it (`Product Unit of Measure` is now `Product Unit`). |

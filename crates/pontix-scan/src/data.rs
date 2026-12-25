@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use pontix_core::{Change, ChangeSet, Location, ModelBase, ModelName, ModuleName, Rename};
+use pontix_core::{
+    Change, ChangeSet, Confidence, Location, ModelBase, ModelName, ModuleName, Rename,
+};
 use pontix_index::Installation;
 use pontix_index::registry::{self, ModelView};
 
@@ -29,10 +31,17 @@ pub(crate) fn check(changes: &ChangeSet, core: &Installation<'_>) -> Vec<Issue> 
                         to,
                         confidence,
                         ..
-                    } if from_model == model && from == field => Some(Renamed {
-                        to: (to_model.clone(), Some(to.clone())),
-                        confidence: *confidence,
-                    }),
+                    } if from_model == model
+                        && from == field
+                        // A low one is a hint, no reason to expect the data
+                        // there.
+                        && *confidence > Confidence::Low =>
+                    {
+                        Some(Renamed {
+                            to: (to_model.clone(), Some(to.clone())),
+                            confidence: *confidence,
+                        })
+                    }
                     _ => None,
                 });
                 let problem = Problem::DataGone {
