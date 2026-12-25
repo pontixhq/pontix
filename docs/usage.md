@@ -383,6 +383,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
 | PTX-D903 | warning | A stored field changes type: its data must be converted. |
 | PTX-D904 | warning | The module finds a decimal precision by a name (`digits="..."`, `precision_get("...")`) that no module declares in 19.0 any more: Odoo rounds with 2 digits instead, without a warning. When a record with the same external id is still there under another name, the message gives it (`Product Unit of Measure` is now `Product Unit`). |
+| PTX-D905 | warning | A stored `Many2one` or `Many2many` of the module points at a core model that is gone, such as `stock.valuation.layer` in 19.0. Its ids stand for other records, or none, in any other model: map them in a migration script. Info when a new model probably continues it (the suggestion), whose table may keep the ids. Not reported for related fields, computed ones users cannot write, and fields declared on an abstract model. |
 
 ## What Pontix checks and how
 

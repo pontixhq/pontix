@@ -506,6 +506,20 @@ pub enum Problem {
         /// The record with the same id in the target, and its name there.
         renamed: Option<(String, String)>,
     },
+    /// A stored `Many2one` or `Many2many` of the module points at a core
+    /// model that is gone, so the database holds ids of its records.
+    IdsOfGoneModel {
+        /// The model of the field.
+        model: ModelName,
+        /// The field.
+        field: FieldName,
+        /// The model it points at.
+        comodel: ModelName,
+        /// The new model that probably continues it, whose table may keep
+        /// the ids. A model it was merged into does not: its records have
+        /// ids of their own.
+        renamed: Option<Renamed<ModelName>>,
+    },
     /// The class sets `_sql_constraints`, which the target no longer reads.
     SqlConstraintsIgnored {
         /// The Python class.

@@ -293,6 +293,35 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 ),
             )
         }
+        Problem::IdsOfGoneModel {
+            model,
+            field,
+            comodel,
+            renamed,
+        } => {
+            let holds = format!(
+                "{model}.{field} holds ids of {comodel} records, a model {target} no longer has."
+            );
+            // Pontix does not read the upgrade scripts, which may map the
+            // column.
+            let message = match renamed {
+                Some(renamed) => format!(
+                    "{holds} {to} probably continues it, and an upgrade that renames the table keeps the ids: check that they fit before the field points at {to}, and map them for any other model.",
+                    to = renamed.to,
+                ),
+                None => format!(
+                    "{holds} In any other model the same ids stand for other records or none: map them in a migration script, or check that the upgrade did."
+                ),
+            };
+            Classified {
+                severity: renamed.is_some().then_some(Severity::Info),
+                suggestion: renamed.as_ref().map(|renamed| Suggestion {
+                    rename_to: renamed.to.to_string(),
+                    confidence: renamed.confidence,
+                }),
+                ..plain(PtxCode::D905, format!("{model}.{field}"), message)
+            }
+        }
         Problem::ModelNameChanges { class, from, to } => plain(
             PtxCode::M004,
             class.clone(),

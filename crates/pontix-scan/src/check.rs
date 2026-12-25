@@ -454,6 +454,7 @@ impl Checker<'_, '_, '_, '_> {
                     ModelUse::Comodel(field.name.clone()),
                     &field.location,
                 );
+                self.ids_of_gone_model(&name, field, comodel);
             }
             if let Written::Value(path) = &field.attrs.related {
                 self.path(
@@ -1224,6 +1225,89 @@ impl Checker<'_, '_, '_, '_> {
                 renamed,
             },
             since(existed),
+            Evidence {
+                before,
+                after: None,
+                rule: None,
+            },
+        );
+    }
+
+    /// A field of the module that keeps ids of a core model the target no
+    /// longer has.
+    fn ids_of_gone_model(&mut self, model: &ModelName, field: &FieldDef, comodel: &ModelName) {
+        let (source, target) = (&self.versions.source, &self.versions.target);
+        if !source.core_defined.contains(comodel) || target.core_defined.contains(comodel) {
+            return;
+        }
+        // Not a model that is only missing because the target has no copy of
+        // its module: a dependency still to be ported brings it back.
+        let kept =
+            |module: &ModuleName| {
+                target
+                    .full
+                    .modules
+                    .iter()
+                    .any(|found| found.name == *module)
+                    || self.versions.changes.renames.iter().any(
+                        |rename| matches!(rename, Rename::Module { from, .. } if from == module),
+                    )
+            };
+        if !source
+            .definers
+            .get(comodel)
+            .is_some_and(|modules| modules.iter().any(kept))
+        {
+            return;
+        }
+        let Some(view) = source.models.get(model) else {
+            return;
+        };
+        // Odoo empties the table of a transient model by itself.
+        if view.base == ModelBase::Transient {
+            return;
+        }
+        let Some(whole) = view.field(&field.name) else {
+            return;
+        };
+        // A core field declared again is core's data. A related or computed
+        // value is worked out again, unless users can write it.
+        let written = |name: &str| field.params.iter().any(|(param, _)| param == name);
+        if !self.versions.upgrading.contains(whole.owner)
+            || view.storage(whole).holds_data() != Some(true)
+            || whole.attrs.related.is_given()
+            || (whole.attrs.compute.is_given() && !written("readonly") && !written("inverse"))
+        {
+            return;
+        }
+        let renamed = self
+            .versions
+            .changes
+            .renames
+            .iter()
+            .find_map(|rename| match rename {
+                Rename::Model {
+                    from,
+                    to,
+                    merged: false,
+                    confidence,
+                    ..
+                } if from == comodel => Some(Renamed {
+                    to: to.clone(),
+                    confidence: *confidence,
+                }),
+                _ => None,
+            });
+        let before = source.core.get(comodel).map(|view| view.first.clone());
+        self.push(
+            &field.location,
+            Problem::IdsOfGoneModel {
+                model: model.clone(),
+                field: field.name.clone(),
+                comodel: comodel.clone(),
+                renamed,
+            },
+            Since::Upgrade,
             Evidence {
                 before,
                 after: None,

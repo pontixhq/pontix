@@ -461,6 +461,16 @@ fn finds_each_kind_of_breakage_with_its_evidence() {
                 Since::Upgrade,
             ),
             (
+                13,
+                Problem::IdsOfGoneModel {
+                    model: name("sale.order"),
+                    field: FieldName::new("legacy_id"),
+                    comodel: name("sale.legacy"),
+                    renamed: None,
+                },
+                Since::Upgrade,
+            ),
+            (
                 20,
                 Problem::OverriddenMethodParams {
                     model: name("sale.order"),
@@ -1106,6 +1116,7 @@ fn findings_group_issues_with_a_code_severity_and_basis() {
                 "sale.order.action_confirm",
                 1
             ),
+            (PtxCode::D905, Severity::Warning, "sale.order.legacy_id", 1),
             (PtxCode::F201, Severity::Info, "sale.order.ghost", 1),
             // An override calling super() is only a hint.
             (
@@ -4073,5 +4084,197 @@ fn manifest_assets_that_need_what_the_target_no_longer_has() {
             .findings
             .iter()
             .all(|finding| finding.code != PtxCode::M005)
+    );
+}
+
+/// The same custom module on both versions, with `fields` on `custom.thing`,
+/// and a core where `sale.old` is merged into `sale.kept` and `sale.before`
+/// renamed to `sale.after`.
+fn gone_models(fields: Vec<FieldDef>) -> Report {
+    const FILE: &str = "sale/models.py";
+    const CUSTOM: &str = "custom_sale/models.py";
+    let to = |name: &str, comodel: &str, line| {
+        field(FILE, name, FieldType::Many2one, Some(comodel), line)
+    };
+    let shared = || {
+        ["code", "weight", "height"]
+            .map(|name| field(FILE, name, FieldType::Char, None, 90))
+            .to_vec()
+    };
+    let core = |version: OdooVersion, pointed: &str, shared_model: &str| {
+        let mut models = vec![
+            model(FILE, "sale.kept", Inherit::Absent, vec![], vec![]),
+            model(FILE, shared_model, Inherit::Absent, shared(), vec![]),
+        ];
+        // Fields core pointed at the old model point at the kept one now.
+        for name in ["sale.a", "sale.b", "sale.c"] {
+            models.push(model(
+                FILE,
+                name,
+                Inherit::Absent,
+                vec![to("old_id", pointed, 10), to("mine", "sale.kept", 11)],
+                vec![],
+            ));
+        }
+        if version == OdooVersion::V18 {
+            models.push(model(FILE, "sale.old", Inherit::Absent, vec![], vec![]));
+            models.push(model(FILE, "sale.dropped", Inherit::Absent, vec![], vec![]));
+        }
+        module("sale", &["base"], None, models)
+    };
+    let base = || module("base", &[], None, vec![]);
+    // A dependency nobody ported yet: its models may still come back.
+    let addon = || {
+        let thing = model(
+            "old_addon/models.py",
+            "old_addon.thing",
+            Inherit::Absent,
+            vec![],
+            vec![],
+        );
+        module("old_addon", &["base"], None, vec![thing])
+    };
+    let custom = || {
+        module(
+            "custom_sale",
+            &["sale", "old_addon"],
+            Some("18.0.1.0.0"),
+            vec![
+                model(
+                    CUSTOM,
+                    "custom.thing",
+                    Inherit::Absent,
+                    fields.clone(),
+                    vec![],
+                ),
+                ModelDef {
+                    base: ModelBase::Transient,
+                    ..model(
+                        CUSTOM,
+                        "custom.wizard",
+                        Inherit::Absent,
+                        vec![to("old_id", "sale.old", 80)],
+                        vec![],
+                    )
+                },
+                // A core field declared again: core's data.
+                model(
+                    CUSTOM,
+                    "sale.a",
+                    extends("sale.a"),
+                    vec![to("old_id", "sale.old", 81)],
+                    vec![],
+                ),
+            ],
+        )
+    };
+    report(&scan(
+        &addons(
+            OdooVersion::V18,
+            vec![
+                base(),
+                core(OdooVersion::V18, "sale.old", "sale.before"),
+                addon(),
+                custom(),
+            ],
+        ),
+        &addons(
+            OdooVersion::V19,
+            vec![
+                base(),
+                core(OdooVersion::V19, "sale.kept", "sale.after"),
+                custom(),
+            ],
+        ),
+        &[ModuleName::new("custom_sale")],
+        &[],
+    ))
+}
+
+#[test]
+fn stored_relations_to_a_model_that_is_gone_hold_ids_of_it() {
+    use pontix_core::{Category, PtxCode, Severity};
+
+    const FILE: &str = "custom_sale/models.py";
+    let to = |name: &str, field_type, comodel: &str, attrs, params: &[&str], line| FieldDef {
+        attrs,
+        params: params
+            .iter()
+            .map(|param| (param.to_string(), at(FILE, line)))
+            .collect(),
+        ..field(FILE, name, field_type, Some(comodel), line)
+    };
+    let plain = FieldAttrs::default;
+    let computed = |store| FieldAttrs {
+        compute: Written::Value("_compute_it".to_string()),
+        store,
+        ..FieldAttrs::default()
+    };
+    let stored = || computed(Written::Value(true));
+    let related = FieldAttrs {
+        related: Written::Value("a_id.old_id".to_string()),
+        store: Written::Value(true),
+        ..FieldAttrs::default()
+    };
+    use FieldType::{Many2many, Many2one, One2many};
+    let report = gone_models(vec![
+        to("merged_id", Many2one, "sale.old", plain(), &[], 20),
+        to("merged_ids", Many2many, "sale.old", plain(), &[], 21),
+        to("dropped_id", Many2one, "sale.dropped", plain(), &[], 22),
+        to(
+            "chosen_id",
+            Many2one,
+            "sale.old",
+            stored(),
+            &["readonly"],
+            23,
+        ),
+        to("renamed_id", Many2one, "sale.before", plain(), &[], 24),
+        // These hold nothing, are worked out again, or point at a model that
+        // is still there or may come back with its module.
+        to("lines", One2many, "sale.old", plain(), &[], 31),
+        to(
+            "shown_id",
+            Many2one,
+            "sale.old",
+            computed(Written::Absent),
+            &[],
+            32,
+        ),
+        to("computed_id", Many2one, "sale.old", stored(), &[], 33),
+        to("related_id", Many2one, "sale.old", related, &[], 34),
+        to("kept_id", Many2one, "sale.kept", plain(), &[], 35),
+        to("addon_id", Many2one, "old_addon.thing", plain(), &[], 36),
+    ]);
+    let found: Vec<(&str, Severity, Option<&str>)> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code == PtxCode::D905)
+        .map(|finding| {
+            assert_eq!(finding.category, Category::DataRisk);
+            (
+                finding.subject.as_str(),
+                finding.severity,
+                finding
+                    .suggestion
+                    .as_ref()
+                    .map(|suggestion| suggestion.rename_to.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("custom.thing.chosen_id", Severity::Warning, None),
+            ("custom.thing.dropped_id", Severity::Warning, None),
+            ("custom.thing.merged_id", Severity::Warning, None),
+            ("custom.thing.merged_ids", Severity::Warning, None),
+            // Its table may be renamed with it, which keeps the ids.
+            (
+                "custom.thing.renamed_id",
+                Severity::Info,
+                Some("sale.after")
+            ),
+        ]
     );
 }

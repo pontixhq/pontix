@@ -134,6 +134,11 @@ pub enum PtxCode {
     /// The module rounds with a decimal precision the target no longer
     /// declares: Odoo silently uses 2 digits.
     D904,
+    /// A stored relation of the module points at a core model that is gone:
+    /// the ids it holds stand for nothing, or for other records, in any
+    /// other model. With a likely new name for the model, whose table keeps
+    /// its ids, it is only worth knowing.
+    D905,
 }
 
 impl PtxCode {
@@ -185,6 +190,7 @@ impl PtxCode {
             Self::D902 => "PTX-D902",
             Self::D903 => "PTX-D903",
             Self::D904 => "PTX-D904",
+            Self::D905 => "PTX-D905",
         }
     }
 
@@ -208,7 +214,8 @@ impl PtxCode {
             | Self::D901
             | Self::D902
             | Self::D903
-            | Self::D904 => Severity::Warning,
+            | Self::D904
+            | Self::D905 => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -217,7 +224,7 @@ impl PtxCode {
     pub fn category(self) -> Category {
         match self {
             Self::D901 => Category::DataLoss,
-            Self::M104 | Self::D902 | Self::D903 | Self::D904 => Category::DataRisk,
+            Self::M104 | Self::D902 | Self::D903 | Self::D904 | Self::D905 => Category::DataRisk,
             Self::F205
             | Self::F206
             | Self::P402
