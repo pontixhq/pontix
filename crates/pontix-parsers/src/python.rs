@@ -393,6 +393,7 @@ impl Reader<'_> {
                     super_keywords: method::super_keywords(def),
                     keyword_calls: method::keyword_calls(def),
                     signals_unsupported: method::signals_unsupported(def),
+                    single_vals: method::single_vals(def).map(|at| self.source.location(at)),
                     first_param_compared: method::first_param_compared(def)
                         .into_iter()
                         .map(|(literal, at)| (literal, self.source.location(at)))

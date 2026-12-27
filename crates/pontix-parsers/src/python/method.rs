@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use pontix_core::ApiDecorator;
 use ruff_python_ast::comparable::{ComparableExpr, ComparableStmt};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
-use ruff_python_ast::{CmpOp, Expr, Stmt, StmtFunctionDef};
+use ruff_python_ast::{BoolOp, CmpOp, Expr, Stmt, StmtFunctionDef};
 use ruff_text_size::{Ranged, TextSize};
 
 /// Parameter names in declaration order, without the receiver (`self` or
@@ -187,23 +187,12 @@ pub(super) fn field_paths(def: &StmtFunctionDef) -> Vec<(ApiDecorator, Vec<Strin
             let Expr::Call(call) = &decorator.expression else {
                 return None;
             };
-            let Expr::Attribute(attribute) = &*call.func else {
-                return None;
-            };
-            let from_api = match &*attribute.value {
-                Expr::Name(module) => module.id.as_str() == "api",
-                Expr::Attribute(module) => module.attr.as_str() == "api",
-                _ => false,
-            };
-            let kind = match attribute.attr.as_str() {
+            let kind = match api_name(&call.func)? {
                 "depends" => ApiDecorator::Depends,
                 "onchange" => ApiDecorator::Onchange,
                 "constrains" => ApiDecorator::Constrains,
                 _ => return None,
             };
-            if !from_api {
-                return None;
-            }
             let paths = call
                 .arguments
                 .args
@@ -216,6 +205,163 @@ pub(super) fn field_paths(def: &StmtFunctionDef) -> Vec<(ApiDecorator, Vec<Strin
             Some((kind, paths, decorator.start()))
         })
         .collect()
+}
+
+/// The name a decorator takes from `odoo.api`: `model` for `@api.model` and
+/// `@odoo.api.model`.
+fn api_name(expr: &Expr) -> Option<&str> {
+    let Expr::Attribute(attribute) = expr else {
+        return None;
+    };
+    let from_api = match &*attribute.value {
+        Expr::Name(module) => module.id.as_str() == "api",
+        Expr::Attribute(module) => module.attr.as_str() == "api",
+        _ => false,
+    };
+    from_api.then_some(attribute.attr.as_str())
+}
+
+/// For a `create` under `@api.model`, where its body first uses its argument
+/// as one dictionary. `None` when it only hands the argument on, which works
+/// with a list too, or tests its type.
+pub(super) fn single_vals(def: &StmtFunctionDef) -> Option<TextSize> {
+    if def.name.as_str() != "create"
+        || !def
+            .decorator_list
+            .iter()
+            .any(|decorator| api_name(&decorator.expression) == Some("model"))
+    {
+        return None;
+    }
+    let name = params(def)
+        .into_iter()
+        .next()
+        .filter(|name| !name.starts_with('*'))?;
+    let mut finder = SingleVals {
+        name,
+        rebound: false,
+        tested: false,
+        found: None,
+    };
+    finder.visit_body(&def.body);
+    finder.found.filter(|_| !finder.tested)
+}
+
+/// Methods a dictionary has and a list does not.
+const DICT_METHODS: [&str; 7] = [
+    "get",
+    "items",
+    "keys",
+    "popitem",
+    "setdefault",
+    "update",
+    "values",
+];
+
+struct SingleVals {
+    name: String,
+    /// The name was given another value: later uses say nothing.
+    rebound: bool,
+    /// The method tests the argument's type: it may handle both.
+    tested: bool,
+    found: Option<TextSize>,
+}
+
+impl SingleVals {
+    fn is_param(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::Name(name) if name.id.as_str() == self.name)
+    }
+
+    /// `vals.copy()` or `vals or {}`: still what was passed.
+    fn keeps_param(&self, value: &Expr) -> bool {
+        match value {
+            Expr::Call(call) => matches!(
+                &*call.func,
+                Expr::Attribute(attribute)
+                    if attribute.attr.as_str() == "copy" && self.is_param(&attribute.value)
+            ),
+            Expr::BoolOp(or) => or.op == BoolOp::Or && self.is_param(&or.values[0]),
+            _ => false,
+        }
+    }
+
+    fn uses_as_dict(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Subscript(subscript) => {
+                self.is_param(&subscript.value) && subscript.slice.is_string_literal_expr()
+            }
+            Expr::Compare(compare) => compare.ops.iter().enumerate().any(|(index, op)| {
+                matches!(op, CmpOp::In | CmpOp::NotIn)
+                    && self.is_param(&compare.operands[index + 1])
+            }),
+            // `{**vals}`
+            Expr::Dict(dict) => dict
+                .items
+                .iter()
+                .any(|item| item.key.is_none() && self.is_param(&item.value)),
+            Expr::Call(call) => {
+                let arguments = &call.arguments;
+                // `f(**vals)`
+                arguments
+                    .keywords
+                    .iter()
+                    .any(|keyword| keyword.arg.is_none() && self.is_param(&keyword.value))
+                    || match &*call.func {
+                        Expr::Name(name) => {
+                            name.id.as_str() == "dict"
+                                && arguments.args.first().is_some_and(|arg| self.is_param(arg))
+                        }
+                        Expr::Attribute(attribute) => {
+                            let method = attribute.attr.as_str();
+                            self.is_param(&attribute.value)
+                                && (DICT_METHODS.contains(&method)
+                                    || method == "pop"
+                                        && arguments
+                                            .args
+                                            .first()
+                                            .is_some_and(Expr::is_string_literal_expr))
+                        }
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+}
+
+impl<'a> Visitor<'a> for SingleVals {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            // A nested function runs later, with parameters of its own.
+            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => {}
+            Stmt::Assign(assign)
+                if self.keeps_param(&assign.value)
+                    && assign.targets.iter().all(|target| self.is_param(target)) => {}
+            _ => walk_stmt(self, stmt),
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        match expr {
+            Expr::Lambda(_) => return,
+            Expr::Name(name) if !name.ctx.is_load() && self.is_param(expr) => self.rebound = true,
+            Expr::Call(call)
+                if matches!(&*call.func, Expr::Name(name) if matches!(name.id.as_str(), "isinstance" | "type"))
+                    && call
+                        .arguments
+                        .args
+                        .first()
+                        .is_some_and(|arg| self.is_param(arg)) =>
+            {
+                self.tested = true;
+            }
+            _ if self.found.is_none() && !self.rebound && self.uses_as_dict(expr) => {
+                self.found = Some(expr.start());
+            }
+            _ => {}
+        }
+        walk_expr(self, expr);
+    }
 }
 
 /// True when the method body calls `super()` or `super(Class, self)`.
@@ -466,6 +612,66 @@ mod tests {
         assert!(!unsupported(
             "    def inner():\n        return NotImplemented\n    return []"
         ));
+    }
+
+    #[test]
+    fn a_create_that_uses_its_argument_as_one_dictionary_is_seen() {
+        let line = |decorator: &str, body: &[&str]| {
+            let mut lines = vec![decorator, "def create(self, vals):"];
+            lines.extend(body);
+            let source = lines.join("\n");
+            let at = single_vals(&method(&lines))?;
+            Some(source[..at.to_usize()].lines().count() - 2)
+        };
+        for body in [
+            "    vals['name'] = 'x'",
+            "    vals.setdefault('name', 'x')",
+            "    vals.pop('name')",
+            "    if 'name' not in vals: pass",
+            "    return any(name in vals for name in NAMES)",
+            "    self._check(**vals)",
+            "    vals = dict(vals, name='x')",
+            "    vals = {**vals, 'name': 'x'}",
+            "    return [value for value in vals.values()]",
+        ] {
+            assert_eq!(line("@api.model", &[body]), Some(1), "{body}");
+        }
+        // A copy, or a default for an empty argument, is still the argument.
+        assert_eq!(
+            line(
+                "@odoo.api.model",
+                &[
+                    "    vals = vals.copy()",
+                    "    vals = vals or {}",
+                    "    return vals.get('x')",
+                ]
+            ),
+            Some(3)
+        );
+        for body in [
+            // Only handed on: a list works too.
+            &["    return super().create(vals)"][..],
+            &["    for values in vals:", "        values['name'] = 'x'"],
+            &["    return vals[0], vals.pop(), len(vals)"],
+            // Handles both, or is something else by then.
+            &[
+                "    if isinstance(vals, dict):",
+                "        vals = [vals]",
+                "    vals['name']",
+            ],
+            &["    vals = self._prepare(vals)", "    vals['name']"],
+            &["    for vals in vals:", "        vals['name']"],
+            &["    return [vals['name'] for vals in vals]"],
+            &["    def later(vals):", "        return vals['name']"],
+        ] {
+            assert_eq!(line("@api.model", body), None, "{body:?}");
+        }
+        // Under another decorator, or none, both versions pass the same.
+        for decorator in ["@api.model_create_multi", "@other.model", "# none"] {
+            assert_eq!(line(decorator, &["    vals['name']"]), None);
+        }
+        let other = method(&["@api.model", "def make(self, vals):", "    vals['name']"]);
+        assert_eq!(single_vals(&other), None);
     }
 
     #[test]

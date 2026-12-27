@@ -71,6 +71,16 @@ impl OdooVersion {
         }
     }
 
+    /// Whether `@api.model` on `create` makes it take a list of dictionaries,
+    /// as `@api.model_create_multi` does, rather than one at a time. New in
+    /// Odoo 19, kept in 20.0 (`odoo/orm/decorators.py`, `model`).
+    pub fn api_model_create_takes_list(self) -> bool {
+        match self {
+            Self::V18 => false,
+            Self::V19 | Self::V20 => true,
+        }
+    }
+
     /// Whether OWL's `Component` refuses static `props` and `defaultProps`:
     /// the Owl 3 compatibility layer of 20.0 throws when it creates such a
     /// component (`web/static/src/owl2/owl3_compatibility_layer.js`).

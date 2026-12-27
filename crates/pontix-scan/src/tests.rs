@@ -55,6 +55,7 @@ fn method(file: &str, name: &str, params: &[&str], fingerprint: u64, line: u32) 
         code_refs: Vec::new(),
         first_param_compared: Vec::new(),
         signals_unsupported: false,
+        single_vals: None,
         returns: None,
         fingerprint,
         location: at(file, line),
@@ -2340,6 +2341,42 @@ fn search_methods_that_wait_for_operators_the_target_no_longer_passes_are_warnin
     assert_eq!(finding.subject, "sale.order.can_review");
     assert!(matches!(finding.basis, pontix_core::Basis::Rule(_)));
     assert_eq!(finding.locations.len(), 2);
+}
+
+#[test]
+fn a_create_written_for_one_dictionary_is_an_error_from_19_on() {
+    use pontix_core::{OdooVersion, PtxCode};
+
+    let file = "custom_sale/models.py";
+    let (mut source, mut target) = (source(), target());
+    for addons in [&mut source, &mut target] {
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.models[0].methods.push(MethodDef {
+            single_vals: Some(at(file, 92)),
+            ..method(file, "create", &["data"], 7, 90)
+        });
+    }
+    let custom = [ModuleName::new("custom_sale")];
+    let finding = report(&scan(&source, &target, &custom, &[]))
+        .findings
+        .into_iter()
+        .find(|finding| finding.code == PtxCode::A107)
+        .expect("an A107 finding");
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(finding.subject, "sale.order.create");
+    assert_eq!(finding.locations, [at(file, 92)]);
+    assert!(finding.message.contains("uses data as one dictionary"));
+    assert!(matches!(finding.basis, pontix_core::Basis::Rule(_)));
+
+    // Between versions that both pass a list, the upgrade changes nothing.
+    source.version = OdooVersion::V19;
+    target.version = OdooVersion::V20;
+    let found = report(&scan(&source, &target, &custom, &[])).findings;
+    assert!(found.iter().all(|finding| finding.code != PtxCode::A107));
 }
 
 #[test]

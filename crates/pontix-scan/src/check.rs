@@ -36,6 +36,10 @@ const SQL_CONSTRAINTS_RULE: &str = "odoo/orm/model_classes.py, add_to_registry (
 /// Where Odoo says what operators a field's search method gets.
 const SEARCH_OPERATOR_RULE: &str = "odoo/orm/fields.py, the search parameter of Field, and odoo/orm/domains.py, _optimize_field_search_method (19.0)";
 
+/// Where Odoo makes `@api.model` on `create` take a list.
+const CREATE_RULE: &str =
+    "odoo/orm/decorators.py, model (19.0) vs odoo/api.py, model_create_single (18.0)";
+
 /// Operators a search method gets in the source version and never in a
 /// target that normalizes conditions.
 const OLD_OPERATORS: [&str; 3] = ["=", "!=", "<>"];
@@ -493,8 +497,35 @@ impl Checker<'_, '_, '_, '_> {
             for found in &method.code_refs {
                 self.code_ref(Some(&name), found, false);
             }
+            self.single_create(&name, method);
             self.overridden(&name, method);
         }
+    }
+
+    /// A `create` under `@api.model` written for one dictionary, where the
+    /// target passes it a list.
+    fn single_create(&mut self, model: &ModelName, method: &MethodDef) {
+        let changes = self.versions.changes;
+        if changes.source.api_model_create_takes_list()
+            || !changes.target.api_model_create_takes_list()
+        {
+            return;
+        }
+        let (Some(at), Some(param)) = (&method.single_vals, method.params.first()) else {
+            return;
+        };
+        self.push(
+            at,
+            Problem::SingleCreate {
+                model: model.clone(),
+                param: param.clone(),
+            },
+            Since::Upgrade,
+            Evidence {
+                rule: Some(CREATE_RULE),
+                ..Evidence::default()
+            },
+        );
     }
 
     /// The module's data files and its `env.ref` calls.

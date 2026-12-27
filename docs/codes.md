@@ -296,6 +296,29 @@ decode when reading, and do not encode when writing.
 
 `BinaryBytes` comes from `odoo.tools.binary`.
 
+## PTX-A107: `create` gets a list
+
+Use `@api.model_create_multi` and loop over the list. It works in 18.0 too,
+so you can make this change before the upgrade.
+
+```diff
+-@api.model
+-def create(self, vals):
+-    if not vals.get("code"):
+-        vals["code"] = self._next_code()
+-    return super().create(vals)
++@api.model_create_multi
++def create(self, vals_list):
++    for vals in vals_list:
++        if not vals.get("code"):
++            vals["code"] = self._next_code()
++    return super().create(vals_list)
+```
+
+`super().create(vals_list)` now returns several records: loop over them too
+where the code after it expects one. Test by creating one record in the form
+and importing two at once.
+
 ## PTX-J101: A JavaScript module is gone
 
 Find the new path in the target: files move between folders and addons more

@@ -781,6 +781,13 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 "{method}, the search method of {model}.{field}, waits for '=', '!=' or '<>' and never for 'in'/'not in': the {target} ORM passes '=' as 'in' and '!=' as 'not in', and retries with the old form only after return NotImplemented, so searching on the field takes another branch or fails."
             ),
         ),
+        Problem::SingleCreate { model, param } => plain(
+            PtxCode::A107,
+            format!("{model}.create"),
+            format!(
+                "create of {model} uses {param} as one dictionary, but under @api.model {target} always passes it a list of them: creating a record fails or skips this code. Use @api.model_create_multi and loop over the list."
+            ),
+        ),
         // One finding per module: the fix is one choice for all its tests.
         // The message, naming the records, is written once they are known.
         Problem::DemoRecord { xmlid } => plain(

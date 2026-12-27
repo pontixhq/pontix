@@ -211,6 +211,10 @@ pub struct MethodDef {
     /// `AccessError`, `MissingError`): how a search method tells the ORM it
     /// does not handle an operator, so that the ORM tries another form.
     pub signals_unsupported: bool,
+    /// For a `create` under `@api.model`: where its body first uses its
+    /// argument as one dictionary (`vals.get(...)`, `vals["name"]`), which
+    /// fails on the list later versions pass it.
+    pub single_vals: Option<Location>,
     /// The records every `return` of the method gives, when they are of one
     /// kind and certain; [`CodeRoot::Own`] stands for the records the method
     /// is called on. `return`, `return None` and `return False` do not

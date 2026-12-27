@@ -379,6 +379,15 @@ pub enum Problem {
         /// The method.
         method: String,
     },
+    /// A `create` under `@api.model` uses its argument as one dictionary,
+    /// where the target's `@api.model` passes `create` a list of them, as
+    /// `@api.model_create_multi` does.
+    SingleCreate {
+        /// The model.
+        model: ModelName,
+        /// The argument, as the method names it.
+        param: String,
+    },
     /// A manifest `assets` entry places or removes relative to a core file
     /// the source has and the target does not: Odoo stops building the
     /// bundle ("not found in bundle").

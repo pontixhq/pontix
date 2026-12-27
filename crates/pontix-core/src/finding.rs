@@ -80,6 +80,9 @@ pub enum PtxCode {
     /// read and decoded from base64, where the target keeps binary values
     /// raw: writing raises `TypeError`, decoding gives wrong data.
     A106,
+    /// A `create` under `@api.model` uses its argument as one dictionary,
+    /// where the target passes it a list of them.
+    A107,
     /// A web client module the module imports is gone.
     J101,
     /// A name the module imports from a web client module is no longer
@@ -171,6 +174,7 @@ impl PtxCode {
             Self::A104 => "PTX-A104",
             Self::A105 => "PTX-A105",
             Self::A106 => "PTX-A106",
+            Self::A107 => "PTX-A107",
             Self::J101 => "PTX-J101",
             Self::J102 => "PTX-J102",
             Self::J201 => "PTX-J201",
