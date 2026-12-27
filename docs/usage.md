@@ -16,6 +16,7 @@ but no blind validation round has measured them yet
 - [Paths and shells](#paths-and-shells)
 - [Which modules are checked](#which-modules-are-checked)
 - [Third-party dependencies](#third-party-dependencies)
+- [Comparing with a port](#comparing-with-a-port)
 - [Reading the text report](#reading-the-text-report)
 - [The JSON report](#the-json-report)
 - [Exit codes and CI](#exit-codes-and-ci)
@@ -87,6 +88,7 @@ pontix plan --from 18.0 --to 19.0 \
 | `--addons DIR` | A folder of your custom modules. Repeat it for several. Required. |
 | `--deps DIR` | A folder of third-party modules your modules depend on (OCA, a vendor, Enterprise), in the `--from` version. Repeat it for several. |
 | `--deps-to DIR` | The same third-party modules in the `--to` version. Needs `--deps`. |
+| `--ported DIR` | A folder with the `--addons` modules already ported to `--to`. The report then says what the ports do to stored data ([Comparing with a port](#comparing-with-a-port)). Repeat it for several. |
 | `--modules a,b,c` | Report only these modules. |
 | `--format text\|json` | `text` (default) for people, `json` for tools and AI agents. |
 | `--core-data summary\|full` | In the text report, what core and third-party dependencies do to data: a count per module (`summary`, default) or every finding (`full`). The JSON report always has every finding. |
@@ -129,7 +131,7 @@ pontix plan --from 18.0 --to 19.0 ^
 
 - **`~` is your home folder** at the start of any path option
   (`--core-from`, `--core-to`, `--addons`, `--deps`, `--deps-to`,
-  `--output`), in every shell: Pontix expands it itself, because
+  `--ported`, `--output`), in every shell: Pontix expands it itself, because
   PowerShell on Windows and cmd pass it on unchanged, and bash and zsh do
   not expand it after `=` (`--addons=~/custom`). `~/x` and `~\x` both work; `~name`
   (another user's home) is not expanded.
@@ -174,7 +176,9 @@ means the path should name the inner folder.
   one. When a dependency cannot be installed in the source version,
   Pontix falls back to everything it found, rather than guess.
 - A module whose manifest version is not of the `--from` series gets a
-  notice: it may not be migrated yet, and the findings may be noisy.
+  notice. One of the `--to` series looks ported already, and the findings
+  are what is left; any other may not be migrated yet, and its findings may
+  be noisy.
 
 ## Third-party dependencies
 
@@ -214,6 +218,48 @@ pontix plan --from 18.0 --to 19.0 \
   unchanged, and Pontix says so on stderr.
 - If a module exists in both `--addons` and a `--deps` folder, the
   `--addons` copy wins, as it would first in Odoo's addons path.
+
+## Comparing with a port
+
+Once a module is ported, compare it with the version your database runs
+now. A field you renamed or left out takes its values with it, and Odoo's
+own upgrade scripts know nothing of your modules:
+
+```sh
+pontix plan --from 18.0 --to 19.0 \
+  --core-from ~/odoo/18.0 --core-to ~/odoo/19.0 \
+  --addons ~/client/custom --ported ~/client/custom-19
+```
+
+`--addons` stays the old code. For these modules the report then lists only
+stored data the port does not keep as it was, not what the upgrade breaks in
+the old code:
+
+- a stored field that is gone (`PTX-D901`): Odoo drops its column when it
+  updates the module;
+- a field that is no longer stored, or a model that is gone (`PTX-D901`):
+  the old values stay in the database, where nothing reads them;
+- a stored field of another type (`PTX-D903`), unless every value keeps its
+  meaning, as from `Char` to `Text` or from `Integer` to `Float`.
+
+Nothing is said about data Odoo works out again or cleans up: related
+fields, computed ones users cannot write, and transient models. Core's data
+is still under core data.
+
+**Migration scripts.** When a script in the port's `migrations/` (or
+`upgrades/`) names the field, or the model or its table, Pontix reports a
+note instead of a finding. It does not check what the script does. Only
+scripts Odoo runs count: `pre-*.py`, `post-*.py` and `end-*.py`, in a folder
+whose version is not above the module's. A script that names the field but
+does not run, such as `post_migrate.py`, is named in the finding.
+
+A module without a port, or one Pontix cannot read or install, gets a note
+that it is not compared. Give `--deps` and `--deps-to` as for any plan.
+
+Not compared yet: the choices of a selection field, the model a relation
+points to, and scripts outside the module (`--upgrade-path`). A common name
+such as `name` or `state` may appear in a script for another reason: read
+the notes.
 
 ## Reading the text report
 
@@ -314,7 +360,7 @@ sale_mrp_bom
 | `code`, `severity`, `category` | See [PTX codes](#ptx-codes). `category` is `code_break`, `data_loss`, `data_risk`, `behavior` or `housekeeping`. |
 | `module`, `scope` | The module the finding is about, and whether it is one of yours (`custom`), a third-party dependency (`dependency`) or Odoo (`core`). |
 | `subject` | What it is about, such as `model.field`, a record id, or a view and its XPath. Stable enough to compare runs. |
-| `locations` | Where your module says it. `root` is the folder the `path` is relative to: `addons`, `deps`, `deps_to`, `core_from` or `core_to`. Paths never contain the absolute folder. |
+| `locations` | Where your module says it. `root` is the folder the `path` is relative to: `addons`, `deps`, `deps_to`, `ported`, `core_from` or `core_to`. Paths never contain the absolute folder. |
 | `basis` | Why Pontix says so: `core` with where Odoo (or a dependency) declares it `before` and `after` the upgrade (`null` when gone), `rule` with the Odoo rule it comes from, or `not_in_core`. |
 | `suggestion` | A likely rename, with its confidence, or `null`. |
 | `notices` | What to know about a module that is not a finding. |
@@ -382,9 +428,9 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-X305 | error | A view of a type Odoo checks against its RelaxNG schema (search, list, graph, pivot, calendar, activity) carries an attribute the target schema no longer allows on that element, such as `<group expand>` in a search view in 19.0: Odoo refuses the view. One finding per element, naming every attribute that is gone. The view's own elements and the content inheriting views add count; elements a spec only locates do not. |
 | PTX-X306 | error | A QWeb template (a `<template>`, or a view whose root is `<t>`) uses a directive the source's `ir.qweb` compiles and the target's no longer does, such as `t-esc` and `t-raw` in 20.0: Odoo only logs it as unknown and renders nothing for it, so the report or page loses that content without an error. The fix is `t-out`. Odoo 20.0's `upgrade_code` (`owl3-migration`) rewrites `t-esc` only in `static/` files, so these templates are left to you, and it never rewrites `t-raw`. Directives an inheriting template sets with `<attribute name="t-esc">` count; a `t-esc` a spec only matches on does not. Views the web client renders (kanban and the like) are not checked here. |
 | PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. Records are found through `env.ref()`, and reports through `_get_report_from_name()` or rendered by reference (see `PTX-R601`), with a literal name or a name the file binds to one literal. One finding per module. |
-| PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. The message names the module that has it in the target, if the upgrade does not install it (`res.partner.mobile` is in OCA's `partner_mobile` in 19.0). Info when a likely successor is found (a `high` or `medium` suggestion): the upgrade scripts usually move the data there. |
+| PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. The message names the module that has it in the target, if the upgrade does not install it (`res.partner.mobile` is in OCA's `partner_mobile` in 19.0). Info when a likely successor is found (a `high` or `medium` suggestion): the upgrade scripts usually move the data there. With `--ported`: a stored field or a model of your module its port no longer has or stores, and no migration script Odoo runs names. |
 | PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
-| PTX-D903 | warning | A stored field changes type: its data must be converted. |
+| PTX-D903 | warning | A stored field changes type: its data must be converted. With `--ported`: a field of your module, whose old values may not fit the type its port gives it. |
 | PTX-D904 | warning | The module finds a decimal precision by a name (`digits="..."`, `precision_get("...")`) that no module declares in 19.0 any more: Odoo rounds with 2 digits instead, without a warning. When a record with the same external id is still there under another name, the message gives it (`Product Unit of Measure` is now `Product Unit`). |
 | PTX-D905 | warning | A stored `Many2one` or `Many2many` of the module points at a core model that is gone, such as `stock.valuation.layer` in 19.0. Its ids stand for other records, or none, in any other model: map them in a migration script. Info when a new model probably continues it (the suggestion), whose table may keep the ids. Not reported for related fields, computed ones users cannot write, and fields declared on an abstract model. |
 

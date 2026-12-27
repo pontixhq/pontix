@@ -481,6 +481,20 @@ def migrate(cr, version):
     cr.execute("UPDATE res_partner SET old_mobile = mobile")
 ```
 
+For a field of your own module, found with `--ported`, rename the column
+before Odoo sees the new code. Put the script in
+`migrations/19.0.1.0.0/pre-migration.py`, with the version of your port: the
+name must start with `pre-`, with a hyphen.
+
+```python
+def migrate(cr, version):
+    cr.execute("ALTER TABLE sale_order RENAME COLUMN x_note TO x_remark")
+```
+
+If the values may go, say so in a comment of that script and name the field
+there: Pontix then lists it as a note. The script still needs a `migrate`
+function, or Odoo stops with an error.
+
 ## PTX-D902: Stored rows may hold a dropped choice
 
 Count them on a copy of the database, then map them to a value that is still
@@ -495,6 +509,9 @@ SELECT state, count(*) FROM pos_order GROUP BY state;
 Odoo or its upgrade scripts usually convert the column. Check a few rows after
 a test upgrade, most of all where text became a choice: a value outside the list
 is not converted.
+
+For a field of your own module, found with `--ported`, nobody else converts
+it: do it in a `pre-migration.py` of the port.
 
 ## PTX-D904: A decimal precision is gone
 

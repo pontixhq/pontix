@@ -39,27 +39,7 @@ pub(crate) fn check(
                 storage,
                 before,
             } if storage.holds_data() == Some(true) => {
-                let renamed = changes.renames.iter().find_map(|rename| match rename {
-                    Rename::Field {
-                        model: from_model,
-                        from,
-                        to_model,
-                        to,
-                        confidence,
-                        ..
-                    } if from_model == model
-                        && from == field
-                        // A low one is a hint, no reason to expect the data
-                        // there.
-                        && *confidence > Confidence::Low =>
-                    {
-                        Some(Renamed {
-                            to: (to_model.clone(), Some(to.clone())),
-                            confidence: *confidence,
-                        })
-                    }
-                    _ => None,
-                });
+                let renamed = renamed_field(changes, model, field);
                 let problem = Problem::DataGone {
                     model: model.clone(),
                     field: Some(field.clone()),
@@ -96,18 +76,7 @@ pub(crate) fn check(
                 had_table: Some(true),
                 before,
             } => {
-                let renamed = changes.renames.iter().find_map(|rename| match rename {
-                    Rename::Model {
-                        from,
-                        to,
-                        confidence,
-                        ..
-                    } if from == model => Some(Renamed {
-                        to: (to.clone(), None),
-                        confidence: *confidence,
-                    }),
-                    _ => None,
-                });
+                let renamed = renamed_model(changes, model);
                 // One that moved to another module kept its name.
                 let elsewhere = names(defining(target, model));
                 let problem = Problem::DataGone {
@@ -175,9 +144,52 @@ pub(crate) fn check(
     issues
 }
 
+type RenamedData = Renamed<(ModelName, Option<FieldName>)>;
+
+/// Where the field's data probably goes. A low rename is a hint, no reason
+/// to expect the data there.
+pub(crate) fn renamed_field(
+    changes: &ChangeSet,
+    model: &ModelName,
+    field: &FieldName,
+) -> Option<RenamedData> {
+    changes.renames.iter().find_map(|rename| match rename {
+        Rename::Field {
+            model: from_model,
+            from,
+            to_model,
+            to,
+            confidence,
+            ..
+        } if from_model == model && from == field && *confidence > Confidence::Low => {
+            Some(Renamed {
+                to: (to_model.clone(), Some(to.clone())),
+                confidence: *confidence,
+            })
+        }
+        _ => None,
+    })
+}
+
+/// The model that probably continues `model`.
+pub(crate) fn renamed_model(changes: &ChangeSet, model: &ModelName) -> Option<RenamedData> {
+    changes.renames.iter().find_map(|rename| match rename {
+        Rename::Model {
+            from,
+            to,
+            confidence,
+            ..
+        } if from == model => Some(Renamed {
+            to: (to.clone(), None),
+            confidence: *confidence,
+        }),
+        _ => None,
+    })
+}
+
 /// The modules that declare a stored field `field` on `model`, each with
 /// where.
-fn declaring<'a>(
+pub(crate) fn declaring<'a>(
     addons: &'a Addons,
     model: &ModelName,
     field: &FieldName,

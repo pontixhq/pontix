@@ -20,15 +20,17 @@ mod data;
 mod findings;
 mod manifest;
 mod path;
+mod port;
 
 pub use findings::{NOT_COVERED, Report, report};
+pub use port::{Ported, compare_port};
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
-    ChangeSet, CodeUse, Confidence, ConfigKind, DiagnosticKind, FieldName, FieldType, Location,
-    ModelKind, ModelName, ModuleName, RefKind, Rename, Storage,
+    ChangeSet, CodeUse, Confidence, ConfigKind, DiagnosticKind, FieldAttrs, FieldName, FieldType,
+    Location, ModelKind, ModelName, ModuleName, RefKind, Rename, Storage,
 };
 use pontix_index::{Addons, InstallOptions, Installation, install_with};
 
@@ -499,6 +501,23 @@ pub enum Problem {
         /// Type in the target version.
         to: FieldType,
     },
+    /// The port of the module no longer keeps data its old version stored,
+    /// and no migration script Odoo runs names it.
+    PortLosesData {
+        /// The model.
+        model: ModelName,
+        /// The field; `None` for the model's whole table.
+        field: Option<FieldName>,
+        /// What happens to the data.
+        loss: PortLoss,
+        /// What it was probably renamed to: model and field.
+        renamed: Option<Renamed<(ModelName, Option<FieldName>)>>,
+        /// The modules of the target that have it, none of which the port
+        /// installs.
+        elsewhere: Vec<ModuleName>,
+        /// A script of the port that names it, and that Odoo does not run.
+        idle_script: Option<String>,
+    },
     /// A model the module defines also exists in core now.
     ModelNameTaken {
         /// The model.
@@ -575,6 +594,27 @@ pub enum Problem {
         change: ConfigKindChange,
         /// Whether it is read in the module's tests.
         in_tests: bool,
+    },
+}
+
+/// What becomes of data a module stored once its port is installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PortLoss {
+    /// The field is gone, and Odoo drops its column.
+    ColumnDropped,
+    /// The field is gone. Its values stay, in a relation table, attachments
+    /// or the table of a model that is gone too, and nothing reads them.
+    LeftBehind,
+    /// The field is there, but no longer stored.
+    NotStored,
+    /// The model is gone. Odoo leaves its table, and nothing reads it.
+    Model,
+    /// The field has a type the old values may not fit.
+    Retyped {
+        /// Type in the old version.
+        from: FieldType,
+        /// Type in the port.
+        to: FieldType,
     },
 }
 
@@ -764,6 +804,15 @@ pub fn scan_with(
         (&a.module, &a.at.file, a.at.line).cmp(&(&b.module, &b.at.file, b.at.line))
     });
     Scan { issues, changes }
+}
+
+/// Whether a field's values are worked out again rather than kept: related
+/// or computed, unless users can write it. `params` are those the module
+/// declares it with.
+fn derived(attrs: &FieldAttrs, params: &[(String, Location)]) -> bool {
+    let written = |name: &str| params.iter().any(|(param, _)| param == name);
+    attrs.related.is_given()
+        || (attrs.compute.is_given() && !written("readonly") && !written("inverse"))
 }
 
 /// The modules of `addons` that define `model`, each with where, by name.

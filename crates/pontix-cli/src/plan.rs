@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pontix_core::{Finding, ModuleName, OdooVersion, Severity};
-use pontix_index::{ScanOptions, framework, scan_with};
+use pontix_index::{Addons, ScanOptions, framework, scan_with};
 use pontix_parsers::release_version;
 
 use crate::output::{self, Notice, Roots};
@@ -75,6 +75,7 @@ pub(crate) fn plan(args: &PlanArgs, color: bool) -> Result<(String, Outcome), St
         ("--addons", &args.addons),
         ("--deps", &args.deps),
         ("--deps-to", &args.deps_to),
+        ("--ported", &args.ported),
     ];
     for (flag, dirs) in folders {
         if let Some(dir) = dirs.iter().find(|dir| !dir.is_dir()) {
@@ -85,6 +86,12 @@ pub(crate) fn plan(args: &PlanArgs, color: bool) -> Result<(String, Outcome), St
         return Err(
             "--deps-to needs --deps: the same modules in the version upgraded from".to_string(),
         );
+    }
+    if let Some(dir) = args.ported.iter().find(|dir| args.addons.contains(dir)) {
+        return Err(format!(
+            "--ported {} is an --addons folder too: --addons takes the modules as they are now",
+            dir.display()
+        ));
     }
     // Every module of the addons folders is upgraded with the others, so a
     // dependency between them is not reported as missing. `--modules` only
@@ -177,12 +184,29 @@ pub(crate) fn plan(args: &PlanArgs, color: bool) -> Result<(String, Outcome), St
             needed.contains(&finding.module)
         }
     });
-    let notices = notices(&source, &selected, args.from);
+    let mut notices = notices(&source, &selected, args.from, args.to);
+    if !args.ported.is_empty() {
+        let in_port = with_ports(&mut target, args);
+        let ported = pontix_scan::compare_port(&source, &target, &upgraded, &in_port, &selected);
+        // What the upgrade breaks in the old modules is what the ports fixed.
+        report
+            .findings
+            .retain(|finding| !selected.contains(&finding.module));
+        report
+            .findings
+            .extend(pontix_scan::report(&ported.scan).findings);
+        notices = ported
+            .notes
+            .into_iter()
+            .map(|(module, message)| Notice { module, message })
+            .collect();
+    }
 
     let roots = Roots {
         addons: &args.addons,
         deps: &args.deps,
         deps_to: &args.deps_to,
+        ported: &args.ported,
         core_from: &args.core_from,
         core_to: &args.core_to,
         from: args.from,
@@ -208,6 +232,34 @@ pub(crate) fn plan(args: &PlanArgs, color: bool) -> Result<(String, Outcome), St
     Ok((rendered, Outcome { failed }))
 }
 
+/// Puts the modules of the `--ported` folders in `target`, in place of the
+/// old ones, and gives their names. Core wins over a port of the same name,
+/// as it comes first in Odoo's addons path.
+fn with_ports(target: &mut Addons, args: &PlanArgs) -> Vec<ModuleName> {
+    // Their methods are not compared, so no code is read.
+    let options = ScanOptions {
+        read_code_in: &args.addons,
+    };
+    let ported = scan_with(&args.ported, args.to, options);
+    let ports: Vec<_> = ported
+        .modules
+        .into_iter()
+        .filter(|port| {
+            !target
+                .modules
+                .iter()
+                .any(|module| module.name == port.name && module.path.starts_with(&args.core_to))
+        })
+        .collect();
+    let names: Vec<ModuleName> = ports.iter().map(|port| port.name.clone()).collect();
+    target
+        .modules
+        .retain(|module| !names.contains(&module.name));
+    target.modules.extend(ports);
+    target.diagnostics.extend(ported.diagnostics);
+    names
+}
+
 /// Whether a finding of the modules being checked is at least `level`.
 /// Core and dependency data never fail a run: those changes come with every
 /// upgrade, whatever the code does.
@@ -222,7 +274,7 @@ fn fails(findings: &[Finding], selected: &[ModuleName], level: FailOn) -> bool {
 }
 
 /// The modules `selected` need, through `depends`, themselves included.
-fn dependencies(addons: &pontix_index::Addons, selected: &[ModuleName]) -> Vec<ModuleName> {
+fn dependencies(addons: &Addons, selected: &[ModuleName]) -> Vec<ModuleName> {
     let mut needed: Vec<ModuleName> = Vec::new();
     let mut pending: Vec<ModuleName> = selected.to_vec();
     while let Some(name) = pending.pop() {
@@ -304,11 +356,12 @@ fn custom_modules(addons: &[PathBuf], version: OdooVersion) -> Vec<ModuleName> {
 }
 
 /// Modules whose manifest version is not of the version they upgrade from:
-/// they may not be migrated to it yet.
+/// they may not be migrated to it yet, or are ported already.
 fn notices(
-    source: &pontix_index::Addons,
+    source: &Addons,
     upgrading: &[ModuleName],
     from: OdooVersion,
+    to: OdooVersion,
 ) -> Vec<Notice> {
     source
         .modules
@@ -319,13 +372,15 @@ fn notices(
             let fits = from
                 .adapt_module_version(written)
                 .is_some_and(|adapted| from.is_own_series(&adapted));
+            let (from, series) = (from.series(), to.series());
+            let message = if to.is_own_series(written) {
+                format!("manifest version {written} is a {series} version: the module looks ported already, and the findings are what is left")
+            } else {
+                format!("manifest version {written} is not a {from} version: the module may not be migrated to {from} yet")
+            };
             (!fits).then(|| Notice {
                 module: module.name.clone(),
-                message: format!(
-                    "manifest version {written} is not a {} version: the module may not be migrated to {} yet",
-                    from.series(),
-                    from.series()
-                ),
+                message,
             })
         })
         .collect()

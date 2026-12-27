@@ -70,6 +70,7 @@ impl Trees {
             addons: vec![self.dir.path().join("custom")],
             deps: Vec::new(),
             deps_to: Vec::new(),
+            ported: Vec::new(),
             modules: Vec::new(),
             format: Format::Text,
             core_data: CoreData::Full,
@@ -355,4 +356,148 @@ fn core_data_is_counted_per_module_unless_asked_in_full() {
         "{full}"
     );
     assert!(!full.contains("Every finding: --core-data full"), "{full}");
+}
+
+/// `my_partner` with stored data, and its port in `ported/`, which keeps
+/// none of it as it was.
+fn with_port() -> (Trees, PlanArgs) {
+    let trees = Trees::new();
+    // 19.0 drops this model with everything on it.
+    trees.write(
+        "core18/odoo/addons/base/models.py",
+        "class Partner(models.Model):\n    _name = 'res.partner'\n    name = fields.Char()\n\n\
+         class Group(models.Model):\n    _name = 'res.old'\n    name = fields.Char()\n",
+    );
+    trees.write(
+        "custom/my_partner/models.py",
+        "class Partner(models.Model):\n    _inherit = 'res.partner'\n\
+         \x20   x_dropped = fields.Char()\n\
+         \x20   x_named = fields.Char()\n\
+         \x20   x_idle = fields.Char()\n\
+         \x20   x_tags = fields.Many2many('res.partner')\n\
+         \x20   x_unstored = fields.Char()\n\
+         \x20   x_amount = fields.Integer()\n\
+         \x20   x_code = fields.Char()\n\
+         \x20   x_total = fields.Float(compute='_compute', store=True)\n\
+         \x20   x_shown = fields.Char(compute='_compute')\n\
+         \x20   x_kept = fields.Char()\n\n\
+         class Log(models.Model):\n    _name = 'my.log'\n    text = fields.Char()\n\n\
+         class Wizard(models.TransientModel):\n    _name = 'my.wizard'\n    text = fields.Char()\n\n\
+         class Old(models.Model):\n    _inherit = 'res.old'\n    x_note = fields.Char()\n",
+    );
+    trees.write(
+        "ported/my_partner/__manifest__.py",
+        "{'name': 'Mine', 'version': '19.0.1.0.0', 'depends': ['base']}",
+    );
+    trees.write("ported/my_partner/__init__.py", "from . import models\n");
+    trees.write(
+        "ported/my_partner/models.py",
+        "class Partner(models.Model):\n    _inherit = 'res.partner'\n\
+         \x20   x_unstored = fields.Char(related='name')\n\
+         \x20   x_amount = fields.Float()\n\
+         \x20   x_code = fields.Integer()\n\
+         \x20   x_kept = fields.Char()\n",
+    );
+    let args = PlanArgs {
+        ported: vec![trees.dir.path().join("ported")],
+        ..trees.args()
+    };
+    (trees, args)
+}
+
+#[test]
+fn a_port_is_compared_with_the_data_the_old_module_stored() {
+    let (trees, args) = with_port();
+    let script = |path: &str, field: &str| {
+        trees.write(
+            &format!("ported/my_partner/migrations/{path}"),
+            &format!("def migrate(cr, version):\n    move(cr, '{field}')\n"),
+        );
+    };
+    script("19.0.1.0.0/pre-move.py", "x_named");
+    // Odoo runs neither: the name needs `pre-`, and the version is above
+    // the module's.
+    script("19.0.1.0.0/pre_move.py", "x_idle");
+    script("19.0.2.0.0/pre-move.py", "x_dropped_later");
+    let (text, outcome) = plan(&args, false).expect("a report");
+    assert!(!outcome.failed);
+    assert!(
+        text.contains("1 module(s) compared with their ports"),
+        "{text}"
+    );
+    for expected in [
+        "PTX-D901  The port no longer has stored field res.partner.x_dropped: Odoo drops the column",
+        "PTX-D901  The port no longer has stored field res.partner.x_idle: Odoo drops the column with its values when it updates the module. migrations/19.0.1.0.0/pre_move.py names it, but Odoo does not run that script",
+        "PTX-D901  The port no longer has stored field res.partner.x_tags: its values stay in the database",
+        "PTX-D901  The port no longer stores field res.partner.x_unstored: its old values stay",
+        "PTX-D903  The port changes stored field res.partner.x_code from Char to Integer",
+        "PTX-D901  The port no longer has model my.log: its table stays",
+        "PTX-D901  The port no longer has stored field res.old.x_note: its values stay",
+        "note: my_partner: res.partner.x_named changed in the port and named in its migration scripts",
+        "evidence: my_partner/models.py:7 · [19.0] my_partner/models.py:3",
+    ] {
+        assert!(text.contains(expected), "{expected}\nnot in {text}");
+    }
+    // Same values as a float, worked out again, never stored, of a wizard,
+    // or kept.
+    for quiet in ["x_amount", "x_total", "x_shown", "my.wizard", "x_kept"] {
+        assert!(!text.contains(quiet), "{quiet} in {text}");
+    }
+    // What the upgrade breaks in the old module is not this report's.
+    assert!(!text.contains("PTX-M002"), "{text}");
+
+    let failing = PlanArgs {
+        fail_on: Some(FailOn::Warning),
+        format: Format::Json,
+        ..args
+    };
+    let (json, outcome) = plan(&failing, false).expect("a report");
+    assert!(outcome.failed);
+    assert!(json.contains("\"root\": \"ported\""), "{json}");
+}
+
+#[test]
+fn a_port_that_cannot_be_compared_is_said_so() {
+    let (trees, args) = with_port();
+    trees.write("custom/my_other/__init__.py", "");
+    trees.write(
+        "custom/my_other/__manifest__.py",
+        "{'name': 'Other', 'version': '18.0.1.0.0', 'depends': ['base']}",
+    );
+    trees.write(
+        "ported/my_partner/models.py",
+        "class Partner(models.Model:\n",
+    );
+    let (text, _) = plan(&args, false).expect("a report");
+    assert!(
+        text.contains("note: my_partner: Pontix cannot read my_partner/models.py of its port"),
+        "{text}"
+    );
+    assert!(
+        text.contains("note: my_other: not in the --ported folders"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Custom modules: 0 error(s) · 0 warning(s)"),
+        "{text}"
+    );
+
+    let same = PlanArgs {
+        ported: args.addons.clone(),
+        ..args
+    };
+    let error = plan(&same, false).expect_err("the same folder twice");
+    assert!(error.contains("is an --addons folder too"), "{error}");
+}
+
+#[test]
+fn a_module_ported_already_is_not_called_unmigrated() {
+    let trees = Trees::new();
+    trees.write(
+        "custom/my_partner/__manifest__.py",
+        "{'name': 'Mine', 'version': '19.0.1.0.0', 'depends': ['base']}",
+    );
+    let (text, _) = plan(&trees.args(), false).expect("a report");
+    assert!(text.contains("the module looks ported already"), "{text}");
+    assert!(!text.contains("may not be migrated"), "{text}");
 }

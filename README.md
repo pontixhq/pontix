@@ -50,6 +50,9 @@ pontix plan --from 18.0 --to 19.0 \
 # is reported as gone from the target version.
 pontix plan ... --deps ~/oca/18.0/sale-workflow --deps-to ~/oca/19.0/sale-workflow
 
+# After porting: what the port loses of the data the old modules stored
+pontix plan ... --addons ~/client/custom --ported ~/client/custom-19
+
 # JSON for tools and AI agents
 pontix plan ... --format json --output plan.json
 

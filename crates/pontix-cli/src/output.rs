@@ -34,6 +34,7 @@ pub(crate) struct Roots<'a> {
     pub(crate) addons: &'a [PathBuf],
     pub(crate) deps: &'a [PathBuf],
     pub(crate) deps_to: &'a [PathBuf],
+    pub(crate) ported: &'a [PathBuf],
     pub(crate) core_from: &'a Path,
     pub(crate) core_to: &'a Path,
     pub(crate) from: OdooVersion,
@@ -47,6 +48,7 @@ enum RootKind {
     Addons,
     Deps,
     DepsTo,
+    Ported,
     CoreFrom,
     CoreTo,
     Other,
@@ -62,6 +64,11 @@ impl Roots<'_> {
                 self.deps
                     .iter()
                     .map(|root| (RootKind::Deps, root.as_path())),
+            )
+            .chain(
+                self.ported
+                    .iter()
+                    .map(|root| (RootKind::Ported, root.as_path())),
             )
             .chain(
                 self.deps_to
@@ -90,7 +97,7 @@ impl Roots<'_> {
             RootKind::CoreFrom | RootKind::Deps => {
                 format!("[{}] {path}:{}", self.from.series(), location.line)
             }
-            RootKind::CoreTo | RootKind::DepsTo => {
+            RootKind::CoreTo | RootKind::DepsTo | RootKind::Ported => {
                 format!("[{}] {path}:{}", self.to.series(), location.line)
             }
             RootKind::Addons | RootKind::Other => format!("{path}:{}", location.line),
@@ -171,8 +178,13 @@ pub(crate) fn text(
         out,
         "{}",
         paint.bold(&format!(
-            "Pontix plan {from} -> {to} · {} module(s) checked",
-            upgrading.len()
+            "Pontix plan {from} -> {to} · {} module(s) {}",
+            upgrading.len(),
+            if roots.ported.is_empty() {
+                "checked"
+            } else {
+                "compared with their ports"
+            }
         ))
     );
     let custom: Vec<&Finding> = report
@@ -222,8 +234,17 @@ pub(crate) fn text(
         "{others}: {core_errors} error(s) · {core_warnings} warning(s) · {core_infos} info"
     );
 
+    // The same note about many modules is said once.
+    let mut noted: Vec<(&str, Vec<&str>)> = Vec::new();
     for notice in notices {
-        let _ = writeln!(out, "\nnote: {}: {}", notice.module, notice.message);
+        let module = notice.module.as_str();
+        match noted.iter_mut().find(|(said, _)| *said == notice.message) {
+            Some((_, modules)) => modules.push(module),
+            None => noted.push((&notice.message, vec![module])),
+        }
+    }
+    for (message, modules) in noted {
+        let _ = writeln!(out, "\nnote: {}: {message}", modules.join(", "));
     }
 
     let mut module: Option<&ModuleName> = None;

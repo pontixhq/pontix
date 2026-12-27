@@ -4,11 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pontix_core::{
-    Basis, CodeUse, Confidence, CoreBasis, Finding, ModuleName, OdooVersion, PtxCode, RefKind,
-    Severity, Suggestion,
+    Basis, CodeUse, Confidence, CoreBasis, FieldName, Finding, ModelName, ModuleName, OdooVersion,
+    PtxCode, RefKind, Severity, Suggestion,
 };
 
-use crate::{ApiUse, ConfigKindChange, ConfigRead, Issue, ModelUse, PathUse, Problem, Scan, Since};
+use crate::{
+    ApiUse, ConfigKindChange, ConfigRead, Issue, ModelUse, PathUse, PortLoss, Problem, Scan, Since,
+};
 
 /// What Pontix does not check yet. A report always lists them, so that no
 /// finding never reads as safe.
@@ -837,6 +839,69 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                     }
                 }),
                 ..plain(PtxCode::D901, subject, message)
+            }
+        }
+        Problem::PortLosesData {
+            model,
+            field,
+            loss,
+            renamed,
+            elsewhere,
+            idle_script,
+        } => {
+            let named = |model: &ModelName, field: &Option<FieldName>| match field {
+                Some(field) => format!("{model}.{field}"),
+                None => model.to_string(),
+            };
+            let subject = named(model, field);
+            let (code, what, then) = match loss {
+                PortLoss::ColumnDropped => (
+                    PtxCode::D901,
+                    format!("no longer has stored field {subject}"),
+                    "Odoo drops the column with its values when it updates the module",
+                ),
+                PortLoss::LeftBehind => (
+                    PtxCode::D901,
+                    format!("no longer has stored field {subject}"),
+                    "its values stay in the database, where nothing reads them",
+                ),
+                PortLoss::NotStored => (
+                    PtxCode::D901,
+                    format!("no longer stores field {subject}"),
+                    "its old values stay in the database, where nothing reads them",
+                ),
+                PortLoss::Model => (
+                    PtxCode::D901,
+                    format!("no longer has model {subject}"),
+                    "its table stays in the database, where nothing reads it",
+                ),
+                PortLoss::Retyped { from, to } => (
+                    PtxCode::D903,
+                    format!("changes stored field {subject} from {from} to {to}"),
+                    "the old values may not fit, and Odoo does not check them",
+                ),
+            };
+            let unless = if elsewhere.is_empty() {
+                String::new()
+            } else {
+                format!(", unless {} is installed, which has it", either(elsewhere))
+            };
+            let script = match idle_script {
+                Some(path) => format!(
+                    "{path} names it, but Odoo does not run that script: it runs pre-*.py, post-*.py and end-*.py, in folders up to the module's version."
+                ),
+                None => "No migration script of the port names it.".to_string(),
+            };
+            Classified {
+                suggestion: renamed.as_ref().map(|renamed| Suggestion {
+                    rename_to: named(&renamed.to.0, &renamed.to.1),
+                    confidence: renamed.confidence,
+                }),
+                ..plain(
+                    code,
+                    subject,
+                    format!("The port {what}: {then}{unless}. {script}"),
+                )
             }
         }
         Problem::SelectionKeysGone { model, field, keys } => plain(

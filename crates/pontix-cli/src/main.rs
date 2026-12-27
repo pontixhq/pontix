@@ -53,6 +53,12 @@ pub(crate) struct PlanArgs {
     /// Without it, they are taken as unchanged.
     #[arg(long = "deps-to", value_name = "DIR", value_parser = path)]
     pub(crate) deps_to: Vec<PathBuf>,
+    /// A folder with the --addons modules already ported to the version
+    /// upgraded to. The report then says what the ports do to the data the
+    /// old modules stored, instead of what the upgrade breaks in them.
+    /// Repeat it for several.
+    #[arg(long, value_name = "DIR", value_parser = path)]
+    pub(crate) ported: Vec<PathBuf>,
     /// Only these modules, comma separated. Default: every module in the
     /// addons folders.
     #[arg(long, value_name = "NAMES", value_delimiter = ',')]
@@ -195,6 +201,8 @@ mod tests {
             "~/oca/18.0",
             "--deps-to",
             "~/oca/19.0",
+            "--ported",
+            "~/ported",
             "--output",
             "~/plan.json",
         ])
@@ -205,6 +213,7 @@ mod tests {
         assert_eq!(args.addons, [home.join("custom")]);
         assert_eq!(args.deps, [home.join("oca/18.0")]);
         assert_eq!(args.deps_to, [home.join("oca/19.0")]);
+        assert_eq!(args.ported, [home.join("ported")]);
         assert_eq!(args.output, Some(home.join("plan.json")));
     }
 }

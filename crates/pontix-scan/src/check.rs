@@ -23,7 +23,9 @@ use crate::path::{Scope, Walk, lookup, reach, walk};
 mod code;
 mod js;
 mod qweb;
-use crate::{ApiUse, Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since, defining};
+use crate::{
+    ApiUse, Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since, defining, derived,
+};
 
 /// Where Odoo 19 names a class's model: only a string `_inherit` becomes
 /// `_name`, otherwise the name comes from the class name. Odoo 18 used a
@@ -1309,13 +1311,10 @@ impl Checker<'_, '_, '_, '_> {
         let Some(whole) = view.field(&field.name) else {
             return;
         };
-        // A core field declared again is core's data. A related or computed
-        // value is worked out again, unless users can write it.
-        let written = |name: &str| field.params.iter().any(|(param, _)| param == name);
+        // A core field declared again is core's data.
         if !self.versions.upgrading.contains(whole.owner)
             || view.storage(whole).holds_data() != Some(true)
-            || whole.attrs.related.is_given()
-            || (whole.attrs.compute.is_given() && !written("readonly") && !written("inverse"))
+            || derived(&whole.attrs, &field.params)
         {
             return;
         }
