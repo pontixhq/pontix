@@ -14,7 +14,7 @@ use oxc_ast::ast::{
     ObjectPropertyKind, Program, Statement,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_parser::Parser;
+use oxc_parser::{ParseOptions, Parser};
 use oxc_span::{SourceType, Span};
 use oxc_syntax::module_record::{
     ExportExportName, ExportImportName, ExportLocalName, ImportImportName,
@@ -33,13 +33,20 @@ const PATCH_MODULE: &str = "@web/core/utils/patch";
 /// Reads a module.
 pub fn parse_js(file: &Path, text: &str) -> JsFile {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, text, SourceType::mjs()).parse();
+    let parsed = Parser::new(&allocator, text, SourceType::mjs())
+        .with_options(ParseOptions {
+            build_module_record: true,
+            ..ParseOptions::default()
+        })
+        .parse();
+    let Some(record) = &parsed.module_record else {
+        return JsFile::default();
+    };
     if parsed.fatal_error || !parsed.diagnostics.is_empty() {
         return JsFile::default();
     }
     let source = SourceFile::new(file, text);
     let at = |span: Span| source.location(TextSize::new(span.start));
-    let record = &parsed.module_record;
 
     let imports: Vec<JsImport> = record
         .import_entries

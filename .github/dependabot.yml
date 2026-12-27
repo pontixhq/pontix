@@ -1,8 +1,9 @@
 # Weekly dependency updates. Minor and patch updates of crates come as one
 # pull request; a major update gets its own, as it may need code changes.
 # The oxc and ruff crates are released together and only build together:
-# each family comes as one pull request, whatever the update. A dependency
-# takes the first group that matches it.
+# each family comes as one pull request, whatever the update. `crates` has to
+# exclude them: Dependabot takes a group without patterns as the more
+# specific one, whatever the order, and would leave the families out.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -15,6 +16,7 @@ updates:
       ruff:
         patterns: ["ruff_*"]
       crates:
+        exclude-patterns: ["oxc_*", "ruff_*"]
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
