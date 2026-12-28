@@ -14,7 +14,7 @@ use pontix_index::registry::{Xmlid, qualified};
 use pontix_index::{Lookup, Module};
 use pontix_parsers::parse_python;
 
-use super::{Checker, find_method_in, method_defs};
+use super::{Checker, JSON_ROUTE, find_method_in, method_defs, model_classes};
 
 /// How many methods deep Pontix follows what a method returns: a helper
 /// returning what another helper returns, and so on.
@@ -107,6 +107,9 @@ impl Checker<'_, '_, '_, '_> {
         };
         let start = match &found.root {
             CodeRoot::Config => return self.config_key(found, in_tests),
+            CodeRoot::Framework(_) if found.how == CodeUse::JsonRoute => {
+                return self.json_route(tested(ApiUse::Decorator), &found.location);
+            }
             CodeRoot::Framework(name) => {
                 let how = match found.how {
                     CodeUse::Import => ApiUse::Import,
@@ -150,7 +153,12 @@ impl Checker<'_, '_, '_, '_> {
         if matches!(found.how, CodeUse::Base64Bytes | CodeUse::Base64Decoded) {
             return self.binary_value(&start, &found.path, found.how, &found.location);
         }
-        if let Some((model, member)) = self.member_read(&start, &found.path, found.how) {
+        if let Some((model, member, index)) = self.member_read(&start, &found.path, found.how) {
+            // Read before the name this starts from was bound, as in
+            // `context.get()` after `context = self._context`: said there.
+            if index < found.written_from {
+                return;
+            }
             let how = tested(ApiUse::Read(model.clone()));
             return self.method_call(&model, member, how, &found.location);
         }
@@ -219,13 +227,14 @@ impl Checker<'_, '_, '_, '_> {
     }
 
     /// A `BaseModel` attribute read on records rather than called, such as
-    /// `_cr` in `self._cr.execute()`: the records' model and the attribute.
+    /// `_cr` in `self._cr.execute()`: the records' model, the attribute and
+    /// its place in the path.
     fn member_read<'p>(
         &self,
         start: &ModelName,
         path: &'p [String],
         how: CodeUse,
-    ) -> Option<(ModelName, &'p str)> {
+    ) -> Option<(ModelName, &'p str, usize)> {
         let source = &self.versions.source;
         let called = matches!(how, CodeUse::Call | CodeUse::OrmCall);
         for (index, segment) in path.iter().enumerate() {
@@ -240,11 +249,11 @@ impl Checker<'_, '_, '_, '_> {
             {
                 continue;
             }
-            return source
-                .framework
-                .base_model(segment)
-                .is_some()
-                .then_some((model, segment.as_str()));
+            return source.framework.base_model(segment).is_some().then_some((
+                model,
+                segment.as_str(),
+                index,
+            ));
         }
         None
     }
@@ -361,6 +370,26 @@ impl Checker<'_, '_, '_, '_> {
         }
     }
 
+    /// `@http.route(type='json')`, where the target made it an alias.
+    fn json_route(&mut self, how: ApiUse, at: &Location) {
+        let versions = (
+            self.versions.source.full.version,
+            self.versions.target.full.version,
+        );
+        if versions.0.json_route_deprecated() || !versions.1.json_route_deprecated() {
+            return;
+        }
+        let problem = Problem::ApiDeprecated {
+            api: JSON_ROUTE.to_string(),
+            how,
+        };
+        let evidence = Evidence {
+            rule: Some("odoo/http.py, route()"),
+            ..Evidence::default()
+        };
+        self.push(at, problem, Since::Upgrade, evidence);
+    }
+
     /// A configuration key the code reads: reported when the source declares
     /// it, the target does not, and the module does not set it itself.
     fn config_key(&mut self, found: &CodeRef, in_tests: bool) {
@@ -443,6 +472,16 @@ impl Checker<'_, '_, '_, '_> {
         if find_method_in(&target.models, model, method, to).is_some()
             || target.framework.is_empty()
         {
+            return;
+        }
+        // 19.0 moved `_transient_max_hours` from `BaseModel` to
+        // `TransientModel`, and a class may set such an attribute itself.
+        if target.models.get(model).is_some_and(|view| {
+            view.attributes.contains(method)
+                || model_classes(view.base)
+                    .iter()
+                    .any(|class| target.framework.model_class_has(class, method))
+        }) {
             return;
         }
         let own = find_method_in(&source.models, model, method, from).map(|(found, _)| found);

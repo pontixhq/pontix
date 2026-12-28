@@ -42,6 +42,9 @@ pub struct ModelView<'a> {
     pub parents: BTreeSet<ModelName>,
     /// The models it delegates to.
     pub delegates: BTreeSet<ModelName>,
+    /// Private attributes its own definitions set, such as
+    /// `_transient_max_hours`.
+    pub attributes: BTreeSet<&'a str>,
 }
 
 impl<'a> ModelView<'a> {
@@ -165,6 +168,7 @@ pub fn models<'a>(installation: &Installation<'a>) -> BTreeMap<ModelName, ModelV
             delegated_fields: BTreeMap::new(),
             parents: BTreeSet::new(),
             delegates: BTreeSet::new(),
+            attributes: BTreeSet::new(),
         };
         for definition in &definitions {
             view.parents.extend(
@@ -177,6 +181,13 @@ pub fn models<'a>(installation: &Installation<'a>) -> BTreeMap<ModelName, ModelV
             );
             view.delegates
                 .extend(definition.def.inherits.iter().map(|d| d.parent.clone()));
+            view.attributes.extend(
+                definition
+                    .def
+                    .attributes
+                    .iter()
+                    .map(|(name, _)| name.as_str()),
+            );
             for field in &definition.def.fields {
                 let entry = view.fields.entry(&field.name).or_insert(FieldView {
                     owner: &definition.module.name,

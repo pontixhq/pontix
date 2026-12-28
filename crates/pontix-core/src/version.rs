@@ -106,6 +106,13 @@ impl OdooVersion {
         matches!(self, Self::V20)
     }
 
+    /// Whether `@http.route(type='json')` is a deprecated alias of
+    /// `type='jsonrpc'` (`route()` in `odoo/http.py`; 20.0:
+    /// `odoo/http/routing_map.py`).
+    pub fn json_route_deprecated(self) -> bool {
+        matches!(self, Self::V19 | Self::V20)
+    }
+
     /// The series string, as in `odoo/release.py`: `18.0`, `19.0`.
     pub fn series(self) -> &'static str {
         match self {

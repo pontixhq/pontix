@@ -445,11 +445,29 @@ pub enum Problem {
         /// The version as written.
         written: String,
     },
-    /// A `migrations/` folder is for a version below the target series: its
-    /// scripts never run again, neither on upgrade nor on a new install.
+    /// A `migrations/` folder is for a version below the target series:
+    /// Odoo runs its scripts only where the installed version is older.
     StaleMigration {
-        /// The folder name: the version it migrates to.
-        version: String,
+        /// The versions of every such folder with the same `may_run`.
+        versions: Vec<String>,
+        /// Whether they are of the series upgraded from, so that a database
+        /// of that series may still be older. Those of an earlier series
+        /// never run on the way from there.
+        may_run: bool,
+    },
+    /// A data record sets a selection field to a key the target no longer
+    /// accepts.
+    SelectionValueGone {
+        /// The record's model.
+        model: ModelName,
+        /// The selection field.
+        field: FieldName,
+        /// The key it sets.
+        value: String,
+        /// The record's external id, empty when it has none.
+        record: String,
+        /// The keys the target accepts.
+        accepted: Vec<String>,
     },
     /// The module's manifest is `__openerp__.py`, which the target version
     /// no longer reads: the module disappears.
@@ -716,6 +734,8 @@ pub enum ApiUse {
     Button(ModelName),
     /// A model class defines it, as an attribute or a method.
     Define(ModelName),
+    /// Decorates a function with it.
+    Decorator,
     /// Any of these, in the module's tests.
     Test(Box<ApiUse>),
 }

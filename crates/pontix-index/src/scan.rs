@@ -328,6 +328,12 @@ fn scan_module(
             .collect(),
     );
     let mut data = data_files(root, dir, &manifest, &mut addons.diagnostics);
+    if !found.read_code {
+        // Only what the modules being upgraded write is checked.
+        for (_, file) in &mut data {
+            file.keys = Vec::new();
+        }
+    }
     for record in data.iter_mut().flat_map(|(_, file)| &mut file.records) {
         if let Some(arch) = record.view.as_mut().and_then(|view| view.arch.as_mut()) {
             crate::views::qualify_references(arch, name.as_str());

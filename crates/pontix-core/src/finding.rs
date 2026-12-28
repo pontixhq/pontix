@@ -19,7 +19,7 @@ pub enum PtxCode {
     /// without an error.
     M002,
     /// A `migrations/` folder holds scripts for versions below the target
-    /// series: they never run again.
+    /// series: they run only on databases older than that, or never.
     M003,
     /// A class with an `_inherit` list and no `_name` gets another model
     /// name.
@@ -56,6 +56,9 @@ pub enum PtxCode {
     F206,
     /// A field the module adds to a model now exists there without it.
     F207,
+    /// A data record sets a selection field to a key the target no longer
+    /// accepts: Odoo raises when it loads the file.
+    F208,
     /// A core method the module overrides with `super()` is gone.
     P401,
     /// A core method the module overrides takes other parameters.
@@ -167,6 +170,7 @@ impl PtxCode {
             Self::F205 => "PTX-F205",
             Self::F206 => "PTX-F206",
             Self::F207 => "PTX-F207",
+            Self::F208 => "PTX-F208",
             Self::P401 => "PTX-P401",
             Self::P402 => "PTX-P402",
             Self::P403 => "PTX-P403",
@@ -204,8 +208,8 @@ impl PtxCode {
     /// The severity the code has when the upgrade causes it.
     pub fn severity(self) -> Severity {
         match self {
-            Self::M003
-            | Self::F205
+            Self::M003 => Severity::Info,
+            Self::F205
             | Self::F206
             | Self::F207
             | Self::P402

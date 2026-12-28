@@ -398,7 +398,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | --- | --- | --- |
 | PTX-M001 | error | A module in `depends` is gone or renamed. The suggestion names the module that likely continues it: the one that took its fields over, or the one module in the target folders that defines at least two of the same models and fields. No suggestion rather than a guess. |
 | PTX-M002 | error | The manifest version is of another series: Odoo skips the module without an error. The location is the line `version` is written on. |
-| PTX-M003 | warning | A `migrations/` folder holds scripts for versions below the target: they never run again. |
+| PTX-M003 | info | `migrations/` holds scripts of earlier versions. Odoo still runs those of the source series on a database whose installed version of the module is older, now on the target's code: keep them while such databases exist. Those of earlier series do not run in this upgrade. |
 | PTX-M004 | error | A class with an `_inherit` list and no `_name` gets another model name in 19.0. |
 | PTX-M005 | error | The manifest is not one literal expression: Odoo ignores the module. |
 | PTX-M006 | error | The module only has `__openerp__.py`, which 19.0 no longer reads. |
@@ -413,12 +413,13 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-F205 | warning | A core field the module declares again is gone from core: it is now a field of its own. |
 | PTX-F206 | warning | A field is declared with a parameter its field class no longer knows (`auto_join` in 19.0): Odoo ignores it, with a warning. |
 | PTX-F207 | warning | A field the module adds to a core model now exists there without it. With another type or comodel, one of the two breaks (error when the upgrade converts the column first); with the same type, the module's values may no longer be read. Info when the two are alike: check whether you still need yours. Core modules that yours does not install are only checked when Odoo installs them by itself. |
+| PTX-F208 | error | A record in an XML data file sets a selection field to a key the source accepts and the target does not, such as `target` `inline` on `ir.actions.act_window` in 19.0: Odoo raises `ValueError` when it loads the file. Only when the code gives every key in both versions. CSV files and values Python writes are not checked. |
 | PTX-P401 | error | A core method the module overrides with `super()` is gone, including a `BaseModel` method its own models override (`_where_calc`, `_setup_fields` in 19.0). |
 | PTX-P402 | warning | A core method the module overrides takes other parameters (info when only their names change; error when the override passes a dropped one to `super()` by keyword, or when core calls it with a new keyword the override does not take). When such an override breaks and the core logic changed too, this finding says so, instead of a separate `PTX-P403`. |
 | PTX-P403 | warning | A core method the module overrides does something else: check the override (info when it calls `super()`). The evidence points at the definition that changed, which may be in another module than the first one of the method. When core also only renamed the parameters, this finding says so, instead of a separate `PTX-P402` info. |
 | PTX-P404 | warning | A core method the module overrides without `super()` is gone. |
 | PTX-A101 | error | A framework name (import, function, decorator) or a model method the module uses is gone, or a `BaseModel` attribute it reads (`self._transient_max_hours` on a regular model in 19.0). Also the method a `type="object"` view button calls, on the model of the view or of the embedded view the button sits in: Odoo refuses the view. A warning when one of the module's models sets a `BaseModel` attribute Odoo no longer reads, as a value or a property (`_table_query` in 20.0, which reads rows from `_table_sql()` instead); one that moved to the model's own base class, such as `TransientModel`, still counts as read. |
-| PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target: marked with `@api.deprecated`, a "Deprecated" docstring or a `DeprecationWarning`. Covers `BaseModel` attributes read without a call, such as `self._cr`, `self._uid` and `self._context` in 19.0, and methods `type="object"` view buttons call, such as `toggle_active` in 19.0. |
+| PTX-A102 | warning | A framework name or model method the module uses is deprecated in the target: marked with `@api.deprecated`, a "Deprecated" docstring or a `DeprecationWarning`. Covers `BaseModel` attributes read without a call, such as `self._cr`, `self._uid` and `self._context` in 19.0, and methods `type="object"` view buttons call, such as `toggle_active` in 19.0. Also routes declared with `type='json'`, which 19.0 calls `jsonrpc`. |
 | PTX-A103 | warning | A field's `search=` method waits for `'='`, `'!='` or `'<>'`, handles neither `'in'` nor `'not in'`, and never returns `NotImplemented`: Odoo 19 normalizes conditions before calling it, so the search takes another branch or fails. |
 | PTX-A104 | error | A server configuration key the module reads is no longer declared by the target (`config['demo']`, `config['root_path']`): `config[...]` raises `KeyError`; `config.get(...)` (a warning) silently gives its default. |
 | PTX-A105 | warning | A server configuration key the module reads holds another kind of value in the target, such as `db_name`, `addons_path` or `server_wide_modules`: text in 18.0, a list in 19.0. A value only tested (`"x" in config[...]`, `if config[...]:`) is not reported. |
@@ -497,7 +498,8 @@ The severity is the one a finding gets when the upgrade causes it.
   never reported.
 - **XML and CSV data**: records and their fields, external ids (`ref`,
   `eval`, `groups`, `%(...)d`, `:id` and `/id` columns of CSV files such
-  as `ir.model.access.csv`), view fields, the fields that view
+  as `ir.model.access.csv`), values of selection fields that core no longer
+  accepts (XML only), view fields, the fields that view
   expressions name (`invisible`, `readonly`, `required`,
   `column_invisible`, `context`, and both sides of `domain` and
   `filter_domain`), and inheriting views. For views, Pontix rebuilds the

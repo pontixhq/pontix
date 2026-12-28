@@ -825,6 +825,7 @@ fn data(
             reports: Vec::new(),
             precisions: Vec::new(),
             server_code: Vec::new(),
+            keys: Vec::new(),
         },
     )
 }

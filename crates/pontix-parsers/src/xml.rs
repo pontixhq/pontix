@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use pontix_core::{
-    ArchField, DataFile, Diagnostic, DiagnosticKind, Element, FieldName, Location, ModelName,
-    OwlTemplate, Precision, Record, RefKind, Report, ServerCode, View, XmlRef,
+    ArchField, DataFile, Diagnostic, DiagnosticKind, Element, FieldName, KeyValue, Location,
+    ModelName, OwlTemplate, Precision, Record, RefKind, Report, ServerCode, View, XmlRef,
 };
 use roxmltree::{Document, Node, ParsingOptions};
 use ruff_python_ast::Expr;
@@ -300,6 +300,15 @@ impl Reader<'_> {
                 continue;
             };
             fields.push((FieldName::new(name), self.location(field)));
+            if let Some(value) = key_value(field) {
+                self.out.data.keys.push(KeyValue {
+                    id: node.attribute("id").map(str::to_string),
+                    model: model.clone(),
+                    field: FieldName::new(name),
+                    value: value.to_string(),
+                    location: self.location(field),
+                });
+            }
             if runs_code {
                 match name {
                     "model_id" => server.0 = field.attribute("ref").map(str::to_string),
@@ -606,6 +615,25 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+/// The value of a `<field>` when it may be the key of a selection: its text
+/// as Odoo takes it, spaces included, or a quoted `eval`.
+fn key_value<'a>(field: Node<'a, '_>) -> Option<&'a str> {
+    let given = |name| field.attribute(name).is_some();
+    if given("ref") || given("search") || given("file") || given("type") {
+        return None;
+    }
+    let value = match field.attribute("eval") {
+        Some(eval) => {
+            let eval = eval.trim();
+            let quote = eval.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+            eval.strip_prefix(quote)?.strip_suffix(quote)?
+        }
+        None => field.text()?,
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    (!value.is_empty() && value.len() <= 64 && value.chars().all(plain)).then_some(value)
 }
 
 /// The x2many fields an XPath expression goes into, outermost first:

@@ -25,6 +25,26 @@ pub struct DataFile {
     /// The Python of server actions, scheduled actions and automations
     /// (`ir.actions.server`, `ir.cron`, `base.automation` records).
     pub server_code: Vec<ServerCode>,
+    /// Field values that may be the key of a selection. Empty for modules
+    /// whose code is not read.
+    pub keys: Vec<KeyValue>,
+}
+
+/// A value a record gives a field as plain text or a quoted `eval`, short
+/// and without spaces as selection keys are: `<field
+/// name="target">inline</field>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyValue {
+    /// The record's external id as written, `None` when it has none.
+    pub id: Option<String>,
+    /// The record's model.
+    pub model: ModelName,
+    /// The field it sets.
+    pub field: FieldName,
+    /// The value.
+    pub value: String,
+    /// Where it is written.
+    pub location: Location,
 }
 
 /// The `code` of a record that runs Python, such as a server action.

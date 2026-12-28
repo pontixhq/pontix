@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
     ApiDecorator, ChangeSet, CodeRoot, CodeUse, DiagnosticKind, Element, FieldDef, FieldName,
-    FieldType, Location, MethodDef, ModelBase, ModelDef, ModelKind, ModelName, ModuleName,
-    OdooVersion, Precision, Record, RefKind, Rename, Storage, View, Written, XmlRef,
+    FieldType, KeyValue, Location, MethodDef, ModelBase, ModelDef, ModelKind, ModelName,
+    ModuleName, OdooVersion, Precision, Record, RefKind, Rename, Storage, View, Written, XmlRef,
 };
 use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
@@ -19,6 +19,7 @@ use pontix_parsers::ViewSchema;
 
 use crate::findings::only_renamed;
 use crate::path::{MAGIC_FIELDS, Scope, Walk, lookup, reach, walk};
+use crate::port::{brings, declarations};
 
 mod code;
 mod js;
@@ -42,6 +43,9 @@ const SEARCH_OPERATOR_RULE: &str = "odoo/orm/fields.py, the search parameter of 
 /// Where Odoo makes `@api.model` on `create` take a list.
 const CREATE_RULE: &str =
     "odoo/orm/decorators.py, model (19.0) vs odoo/api.py, model_create_single (18.0)";
+
+/// The route type 19.0 renamed to `jsonrpc`, as a finding names it.
+pub(crate) const JSON_ROUTE: &str = "odoo.http.route(type='json')";
 
 /// Operators a search method gets in the source version and never in a
 /// target that normalizes conditions.
@@ -594,17 +598,21 @@ impl Checker<'_, '_, '_, '_> {
                     .as_deref()
                     .map(|id| qualified(&module.name, id))
                     .unwrap_or_default();
+                let mut through = Vec::new();
                 if self.versions.target.defines(&record.model, self.scope.1) {
-                    self.record_fields(module, record, &id);
+                    through = self.record_fields(module, record, &id);
                 }
                 // After its fields, so that a locator whose field is gone is
                 // reported once, as that field.
                 if let Some(view) = &record.view {
-                    self.view_targets(&id, view);
+                    self.view_targets(&id, view, &through);
                     self.view_schema(&id, view);
                     self.qweb_directives(&id, view);
                     self.view_buttons(module, &id, view);
                 }
+            }
+            for value in &file.keys {
+                self.selection_value(module, value);
             }
             self.in_data_file = !demo.contains(path);
             for reference in &file.refs {
@@ -617,18 +625,85 @@ impl Checker<'_, '_, '_, '_> {
         }
     }
 
+    /// A record that sets a selection field to a key the source accepts and
+    /// the target does not: `convert_to_cache` raises `ValueError`. Only
+    /// when the code gives every key in both versions.
+    // shortcut: records of CSV files are not read for this, nor the values
+    // Python writes: extend both if modules turn out to set such keys there.
+    fn selection_value(&mut self, module: &Module, set: &KeyValue) {
+        let (source, target) = (&self.versions.source, &self.versions.target);
+        let (from, to) = self.scope;
+        let (Some(before), Some(after)) = (
+            source
+                .models
+                .get(&set.model)
+                .and_then(|view| lookup(view, &set.field, from)),
+            target
+                .models
+                .get(&set.model)
+                .and_then(|view| lookup(view, &set.field, to)),
+        ) else {
+            return;
+        };
+        if *before.field_type != FieldType::Selection || *after.field_type != FieldType::Selection {
+            return;
+        }
+        let (Written::Value(had), Written::Value(has)) =
+            (before.selection_keys(), after.selection_keys())
+        else {
+            return;
+        };
+        if !had.contains(&set.value) || has.contains(&set.value) {
+            return;
+        }
+        // A key a gone dependency added went with it: `PTX-M001` says that.
+        let kept = |module: &Module| target.full.modules.iter().any(|m| m.name == module.name);
+        if source.full.modules.iter().any(|module| {
+            !kept(module)
+                && declarations(module, &set.model, &set.field, source.full.version)
+                    .into_iter()
+                    .any(|def| brings(def, &set.value))
+        }) {
+            return;
+        }
+        let problem = Problem::SelectionValueGone {
+            model: set.model.clone(),
+            field: set.field.clone(),
+            value: set.value.clone(),
+            record: set
+                .id
+                .as_deref()
+                .map(|id| qualified(&module.name, id))
+                .unwrap_or_default(),
+            accepted: has,
+        };
+        let evidence = Evidence {
+            before: Some(before.type_at.clone()),
+            after: Some(after.type_at.clone()),
+            rule: None,
+        };
+        self.push(&set.location, problem, Since::Upgrade, evidence);
+    }
+
     /// The fields a record sets and, for a view, those its architecture
-    /// shows or locates.
-    fn record_fields(&mut self, module: &Module, record: &Record, id: &str) {
+    /// shows or locates. Returns the paths of the view that are gone before
+    /// they reach the field written there, with where that is.
+    fn record_fields(
+        &mut self,
+        module: &Module,
+        record: &Record,
+        id: &str,
+    ) -> Vec<(Location, String)> {
+        let mut through = Vec::new();
         for (field, at) in &record.fields {
             let how = PathUse::RecordValue(id.to_string());
             self.path(&record.model, field.as_str(), how, at);
         }
         let Some(view) = &record.view else {
-            return;
+            return through;
         };
         let Some(model) = self.view_model(&module.name, view) else {
-            return;
+            return through;
         };
         for field in &view.fields {
             let path: Vec<&str> = field
@@ -654,8 +729,13 @@ impl Checker<'_, '_, '_, '_> {
                 Some(attribute) => PathUse::ViewExpression(id.to_string(), attribute.clone()),
                 None => PathUse::View(id.to_string()),
             };
+            let into = path[..field.within.len()].join(".");
+            if walk(&self.versions.target.models, self.scope.1, &model, &into) != Walk::Reaches {
+                through.push((field.location.clone(), path.join(".")));
+            }
             self.path(&model, &path.join("."), how, &field.location);
         }
+        through
     }
 
     /// The specs of an inheriting view, XPath or locator, that find
@@ -663,7 +743,9 @@ impl Checker<'_, '_, '_, '_> {
     /// in the target one. Each spec looks at the architecture the ones before it made, in
     /// the target version as far as they still apply. Whatever Pontix
     /// cannot combine or read with certainty is left out.
-    fn view_targets(&mut self, id: &str, view: &View) {
+    ///
+    /// `through` is what [`Checker::record_fields`] returned.
+    fn view_targets(&mut self, id: &str, view: &View, through: &[(Location, String)]) {
         let (source, target) = (&self.versions.source, &self.versions.target);
         let (Some(own), Some(parent)) = (&view.arch, &view.inherit_id) else {
             return;
@@ -701,6 +783,7 @@ impl Checker<'_, '_, '_, '_> {
                 });
             if !reported && views::locate(&after, spec) == Located::Missing {
                 let xpath = spec.tag == "xpath";
+                self.forget_paths_through(spec, through);
                 self.push(
                     &spec.location,
                     Problem::ViewTargetGone {
@@ -726,6 +809,30 @@ impl Checker<'_, '_, '_, '_> {
             // In the target, a spec that no longer applies is passed over.
             views::apply_spec(&mut after, spec);
         }
+    }
+
+    /// Drops the findings on fields inside `spec` that only repeat that the
+    /// field it goes into is gone: `invisible="not x"` in an XPath into the
+    /// list of `move_ids_without_package` names a field of that list, which
+    /// is there under the new name of the field too.
+    fn forget_paths_through(&mut self, spec: &Element, through: &[(Location, String)]) {
+        let mut inside = Vec::new();
+        let mut pending: Vec<&Element> = spec.children.iter().collect();
+        while let Some(element) = pending.pop() {
+            inside.push(&element.location);
+            pending.extend(&element.children);
+        }
+        let module = self.module;
+        self.issues.retain(|issue| {
+            let Problem::FieldGone { path, .. } = &issue.problem else {
+                return true;
+            };
+            issue.module != *module
+                || !inside.contains(&&issue.at)
+                || !through
+                    .iter()
+                    .any(|(at, gone)| *at == issue.at && gone == path)
+        });
     }
 
     /// The QWeb directives a view or template uses that the source's
@@ -1701,12 +1808,7 @@ impl Checker<'_, '_, '_, '_> {
             // `PTX-M104` says what dropping it means.
             // 19.0 moved what only transient models read, such as
             // `_transient_max_hours`, from `BaseModel` to `TransientModel`.
-            let classes: &[&str] = match def.base {
-                ModelBase::Model => &["Model"],
-                ModelBase::Transient => &["TransientModel"],
-                ModelBase::Abstract => &["AbstractModel"],
-                ModelBase::Unknown => &["Model", "TransientModel", "AbstractModel"],
-            };
+            let classes = model_classes(def.base);
             if name == "_sql_constraints"
                 || target.framework.base_model(name).is_some()
                 || classes
@@ -1932,6 +2034,16 @@ fn locator(spec: &Element) -> String {
         .map(|(name, value)| format!(" {name}=\"{value}\""))
         .collect();
     format!("<{}{attributes}>", spec.tag)
+}
+
+/// The `odoo.models` classes a model of this kind is made from.
+fn model_classes(base: ModelBase) -> &'static [&'static str] {
+    match base {
+        ModelBase::Model => &["Model"],
+        ModelBase::Transient => &["TransientModel"],
+        ModelBase::Abstract => &["AbstractModel"],
+        ModelBase::Unknown => &["Model", "TransientModel", "AbstractModel"],
+    }
 }
 
 /// Whether a column of one type takes the values of the other unharmed.

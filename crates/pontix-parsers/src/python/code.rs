@@ -1035,6 +1035,14 @@ impl<'a, 's> Code<'a, 's> {
     }
 
     fn call_expr(&mut self, expr: &Expr, call: &ExprCall, chained: bool) {
+        if let Some(kind) = call.arguments.find_keyword("type")
+            && literal(&kind.value) == Some("json")
+            && let Some(Ty::Framework(full)) = self.ty(&call.func)
+            && full == "odoo.http.route"
+        {
+            let root = CodeRoot::Framework(full);
+            self.emit(root, Vec::new(), CodeUse::JsonRoute, kind.start());
+        }
         if base64_call(call, &["b64decode", "decodebytes", "standard_b64decode"])
             && let Some(Expr::Attribute(read)) = call.arguments.args.first()
             && let Some(Ty::Records(root, path)) = self.attribute(read)
@@ -1840,6 +1848,7 @@ mod tests {
                     CodeUse::Base64Bytes => "b64-bytes",
                     CodeUse::Base64Decoded => "b64-decoded",
                     CodeUse::ConfigSet => "set",
+                    CodeUse::JsonRoute => "json-route",
                 };
                 format!("{root}:{} {how} {}", r.path.join("."), r.location.line)
             })

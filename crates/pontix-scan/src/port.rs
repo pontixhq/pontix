@@ -339,7 +339,7 @@ fn kept_as_written(port: &Module, lost: &Lost<'_>, version: OdooVersion) -> bool
 }
 
 /// Whether the declaration lists the selection key.
-fn brings(def: &FieldDef, key: &String) -> bool {
+pub(crate) fn brings(def: &FieldDef, key: &String) -> bool {
     [&def.attrs.selection, &def.attrs.selection_add]
         .into_iter()
         .any(|written| matches!(written, Written::Value(keys) if keys.contains(key)))
@@ -425,7 +425,7 @@ fn lost_keys<'c>(
 }
 
 /// Every declaration of the field in the module.
-fn declarations<'a>(
+pub(crate) fn declarations<'a>(
     module: &'a Module,
     model: &ModelName,
     field: &FieldName,

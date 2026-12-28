@@ -20,7 +20,8 @@ const MANIFEST_RULE: &str = "odoo/modules/module.py, MANIFEST_NAMES";
 
 /// Odoo runs a module's migration scripts only for versions above the one
 /// installed, up to the one being installed.
-const MIGRATION_RULE: &str = "odoo/modules/migration.py, MigrationManager";
+const MIGRATION_RULE: &str =
+    "odoo/modules/migration.py, MigrationManager.migrate_module, compare()";
 
 /// An import that finds nothing raises when the file runs.
 const IMPORT_RULE: &str = "Python import system: ImportError";
@@ -57,13 +58,25 @@ pub(crate) fn check(source: &Addons, target: &Addons, upgrading: &[ModuleName]) 
             ));
             continue;
         }
-        for version in stale_migrations(&module.path, target.version) {
-            let at = Location::new(
-                module.path.join("migrations").join(&version),
-                NonZeroU32::MIN,
-            );
-            let problem = Problem::StaleMigration { version };
-            issues.push(issue(&module.name, &at, problem, MIGRATION_RULE));
+        let (current, earlier): (Vec<String>, Vec<String>) =
+            stale_migrations(&module.path, target.version)
+                .into_iter()
+                .partition(|version| {
+                    source
+                        .version
+                        .adapt_module_version(version)
+                        .is_some_and(|adapted| source.version.is_own_series(&adapted))
+                });
+        for (versions, may_run) in [(current, true), (earlier, false)] {
+            for version in &versions {
+                let folder = module.path.join("migrations").join(version);
+                let problem = Problem::StaleMigration {
+                    versions: versions.clone(),
+                    may_run,
+                };
+                let at = Location::new(folder, NonZeroU32::MIN);
+                issues.push(issue(&module.name, &at, problem, MIGRATION_RULE));
+            }
         }
         let written = module.manifest.version.as_deref().unwrap_or("1.0");
         let fits = target

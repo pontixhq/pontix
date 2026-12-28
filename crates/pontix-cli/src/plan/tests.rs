@@ -102,7 +102,7 @@ fn reports_findings_as_text_with_relative_paths() {
     // 0.0.0 runs on every update, 1.0.2 is read as 19.0.1.0.2: only the
     // 18.0 folder is stale.
     assert!(
-        text.contains("PTX-M003  migrations/18.0.1.0.0 is for a version below 19.0"),
+        text.contains("PTX-M003  Scripts in migrations/ for 18.0.1.0.0: on the way to 19.0, Odoo runs them only where the installed version of the module is older."),
         "{text}"
     );
     assert_eq!(text.matches("PTX-M003").count(), 1, "{text}");
@@ -579,4 +579,133 @@ fn a_module_ported_already_is_not_called_unmigrated() {
     let (text, _) = plan(&trees.args(), false).expect("a report");
     assert!(text.contains("the module looks ported already"), "{text}");
     assert!(!text.contains("may not be migrated"), "{text}");
+}
+
+/// What validation round 11 found wrong or missing.
+#[test]
+fn findings_point_only_at_what_the_module_has_to_change() {
+    let trees = Trees::new();
+    let views = |list: &str| {
+        format!(
+            "<odoo><record id='form' model='ir.ui.view'><field name='model'>res.partner</field><field name='arch' type='xml'><form><field name='{list}'><list><field name='name'/></list></field></form></field></record></odoo>"
+        )
+    };
+    for (version, list, keys) in [
+        ("18", "old_ids", "('new', 'New'), ('inline', 'Inline')"),
+        ("19", "new_ids", "('new', 'New')"),
+    ] {
+        let base = format!("core{version}/odoo/addons/base");
+        trees.write(
+            &format!("{base}/__manifest__.py"),
+            "{'name': 'Base', 'data': ['views.xml']}",
+        );
+        trees.write(&format!("{base}/views.xml"), &views(list));
+        trees.write(
+            &format!("{base}/models.py"),
+            &format!(
+                "class Partner(models.Model):\n    _name = 'res.partner'\n    name = fields.Char()\n    {list} = fields.One2many('res.partner', 'parent_id')\n\
+                 class View(models.Model):\n    _name = 'ir.ui.view'\n    model = fields.Char()\n    arch = fields.Text()\n    inherit_id = fields.Many2one('ir.ui.view')\n\
+                 class Window(models.Model):\n    _name = 'ir.actions.act_window'\n    target = fields.Selection([{keys}])\n"
+            ),
+        );
+    }
+    trees.write(
+        "core18/odoo/models.py",
+        "class BaseModel:\n    @property\n    def _context(self): pass\n    @lazy_classproperty\n    def _transient_max_hours(cls): pass\nclass Model(BaseModel): pass\nclass TransientModel(Model): pass\n",
+    );
+    trees.write(
+        "core19/odoo/orm/models.py",
+        "class BaseModel:\n    @property\n    @deprecated('Since 19.0, use env.context')\n    def _context(self): pass\nclass Model(BaseModel): pass\n",
+    );
+    trees.write(
+        "core19/odoo/models.py",
+        "from .orm.models import BaseModel, Model\nfrom .orm.models_transient import TransientModel\n",
+    );
+    trees.write(
+        "core19/odoo/orm/models_transient.py",
+        "from .models import Model\nclass TransientModel(Model):\n    _transient_max_hours = lazy_classproperty(lambda _: 1.0)\n",
+    );
+    trees.write(
+        "custom/my_partner/__manifest__.py",
+        "{'name': 'Mine', 'version': '18.0.1.0.0', 'depends': ['base', 'x_window'], 'data': ['views.xml']}",
+    );
+    // A dependency 19.0 does not have, which brought a key of its own.
+    trees.write(
+        "core18/addons/x_window/__manifest__.py",
+        "{'name': 'X', 'depends': ['base']}",
+    );
+    trees.write(
+        "core18/addons/x_window/__init__.py",
+        "from . import models\n",
+    );
+    trees.write(
+        "core18/addons/x_window/models.py",
+        "class Window(models.Model):\n    _inherit = 'ir.actions.act_window'\n    target = fields.Selection(selection_add=[('x_side', 'Side')])\n",
+    );
+    trees.write(
+        "custom/my_partner/migrations/17.0.1.0.0/post-migration.py",
+        "def migrate(cr, version):\n    pass\n",
+    );
+    trees.write(
+        "custom/my_partner/models.py",
+        "from odoo import http, models\nfrom odoo.http import route\n\
+         class Wizard(models.TransientModel):\n    _name = 'my.wizard'\n\
+         \x20   def run(self):\n        context = self._context.copy()\n        active = context.get('active_ids')\n        return self._transient_max_hours\n\
+         class Controller(http.Controller):\n    @http.route('/a', type='json')\n    def a(self): pass\n    @route('/b', type='json')\n    def b(self): pass\n    @http.route('/c', type='http')\n    def c(self): pass\n",
+    );
+    trees.write(
+        "custom/my_partner/views.xml",
+        "<odoo>\n<record id='window' model='ir.actions.act_window'>\n<field name='target'>inline</field>\n</record>\n\
+         <record id='quoted' model='ir.actions.act_window'>\n<field name='target' eval=\"'inline'\"/>\n</record>\n\
+         <record id='kept' model='ir.actions.act_window'>\n<field name='target'>new</field>\n</record>\n<record id='side' model='ir.actions.act_window'>\n<field name='target'>x_side</field>\n</record>\n\
+         <record id='mine' model='ir.ui.view'>\n<field name='model'>res.partner</field>\n<field name='inherit_id' ref='base.form'/>\n<field name='arch' type='xml'>\n\
+         <xpath expr=\"//field[@name='old_ids']/list\" position='inside'>\n<field name='name' invisible='not name'/>\n</xpath>\n</field>\n</record>\n</odoo>",
+    );
+    let args = PlanArgs {
+        format: Format::Json,
+        ..trees.args()
+    };
+    let (json, _) = plan(&args, false).expect("a report");
+    let report: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    let found: Vec<String> = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| finding["scope"] == "custom")
+        .map(|finding| {
+            let lines: Vec<String> = finding["locations"]
+                .as_array()
+                .expect("locations")
+                .iter()
+                .map(|location| {
+                    let file = location["path"].as_str().expect("a path");
+                    let file = file.strip_prefix("my_partner/").unwrap_or(file);
+                    format!("{file}:{}", location["line"])
+                })
+                .collect();
+            format!(
+                "{} {} {} @ {}",
+                finding["code"].as_str().expect("a code"),
+                finding["severity"].as_str().expect("a severity"),
+                finding["subject"].as_str().expect("a subject"),
+                lines.join(" ")
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            // It also brought the key x_side, which is not reported again.
+            "PTX-M001 error x_window @ __manifest__.py:1",
+            "PTX-M002 error my_partner @ __manifest__.py:1",
+            "PTX-F208 error ir.actions.act_window.target 'inline' @ views.xml:3 views.xml:6",
+            "PTX-X301 error base.form //field[@name='old_ids']/list @ views.xml:18",
+            // `context.get()` two lines down reads the name, not `_context`.
+            "PTX-A102 warning BaseModel._context @ models.py:6",
+            "PTX-A102 warning odoo.http.route(type='json') @ models.py:10 models.py:12",
+            "PTX-M003 info my_partner @ migrations/18.0.1.0.0:1",
+            "PTX-M003 info my_partner (earlier series) @ migrations/17.0.1.0.0:1",
+        ]
+    );
+    assert!(json.contains("no longer accepts 'inline' in 19.0, set by record my_partner.window"));
 }

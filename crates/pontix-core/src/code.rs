@@ -131,6 +131,8 @@ pub enum CodeUse {
     Base64Bytes,
     /// A field read and passed to `base64.b64decode()`.
     Base64Decoded,
+    /// `@http.route(type='json')`: the root is `odoo.http.route`.
+    JsonRoute,
 }
 
 /// A chain of fields Python code goes through, from a root whose model is

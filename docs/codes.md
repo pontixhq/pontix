@@ -30,16 +30,21 @@ Odoo skips the module and says nothing, so a "clean" install proves nothing.
 +"version": "19.0.1.0.0",
 ```
 
-## PTX-M003: Migration scripts that never run again
+## PTX-M003: Migration scripts of earlier versions
 
-Odoo runs only the scripts between the installed version and the new one.
-Delete the folders of earlier series, and put what this upgrade needs under
-the new version.
+Odoo runs the scripts of every version above the installed one, up to the
+new one. So on the way from 18.0.1.0.0 to 19.0.1.0.0 it runs
+`migrations/18.0.1.1.0/` too, on 19.0 code; on a database already at
+18.0.1.1.0 it does not.
 
-```diff
--migrations/18.0.1.1.0/post-migration.py
-+migrations/19.0.1.0.0/pre-migration.py
-```
+- **For the series you come from**: keep them while a database may still have
+  an older version of the module, and check that they work in 19.0. Once every
+  database is past them, delete them.
+- **For earlier series**: nothing runs them when you upgrade from 18.0. You
+  can delete them.
+
+What this upgrade itself needs goes under the new version, such as
+`migrations/19.0.1.0.0/pre-migration.py`.
 
 ## PTX-M004: The class gets another model name
 
@@ -206,6 +211,19 @@ def migrate(cr, version):
 **Alike (info).** Core may now do what your module adds. Compare the two, and
 drop the field, or the module, if it does.
 
+## PTX-F208: A record sets a value core no longer accepts
+
+Odoo raises `ValueError` when it loads the file, so the module does not
+install. Use one of the values the message lists. Core's own settings
+actions simply dropped `inline`, which leaves the default, `current`:
+
+```diff
+ <record id="action_my_settings" model="ir.actions.act_window">
+     <field name="res_model">res.config.settings</field>
+-    <field name="target">inline</field>
+ </record>
+```
+
 ## PTX-P401: You extend a method that is gone
 
 `super()` raises `AttributeError`. Find what core calls instead: the evidence
@@ -271,6 +289,13 @@ It still works in this version. Change it now, while it is a warning.
 +from odoo.fields import Domain
 +domain = Domain.AND([domain, [("active", "=", True)]])
 ```
+
+```diff
+-@http.route("/my/data", type="json", auth="user")
++@http.route("/my/data", type="jsonrpc", auth="user")
+```
+
+Odoo's `upgrade_code` tool makes this last change for you.
 
 Buttons that call `toggle_active` should call `action_archive` or
 `action_unarchive`.

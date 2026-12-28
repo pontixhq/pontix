@@ -8,6 +8,7 @@ use pontix_core::{
     PtxCode, RefKind, Severity, Suggestion,
 };
 
+use crate::check::JSON_ROUTE;
 use crate::{
     ApiUse, ConfigKindChange, ConfigRead, FieldClash, Issue, ModelUse, PathUse, PortLoss, Problem,
     Scan, Since,
@@ -58,6 +59,9 @@ fn model_note(target: OdooVersion, model: &str) -> Option<&'static str> {
 /// What to use instead of a framework name that is gone, or how the module
 /// reaches it, where the name alone does not say.
 fn api_note(target: OdooVersion, api: &str) -> Option<&'static str> {
+    if api == JSON_ROUTE {
+        return Some("Write type='jsonrpc'.");
+    }
     // 20.0: odoo/orm/environments.py, Environment.website.
     if (target, api) == (OdooVersion::V20, "website.get_current_website") {
         return Some(
@@ -230,13 +234,53 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 )
             },
         ),
-        Problem::StaleMigration { version } => plain(
-            PtxCode::M003,
-            issue.module.to_string(),
-            format!(
-                "migrations/{version} is for a version below {target}: its scripts never run again."
-            ),
-        ),
+        Problem::StaleMigration { versions, may_run } => {
+            let folders = versions.join(", ");
+            if *may_run {
+                plain(
+                    PtxCode::M003,
+                    issue.module.to_string(),
+                    format!(
+                        "Scripts in migrations/ for {folders}: on the way to {target}, Odoo runs them only where the installed version of the module is older. Keep them while such databases exist, and check that they work in {target}."
+                    ),
+                )
+            } else {
+                plain(
+                    PtxCode::M003,
+                    format!("{} (earlier series)", issue.module),
+                    format!(
+                        "Scripts in migrations/ for {folders}: older than the series upgraded from, so Odoo does not run them."
+                    ),
+                )
+            }
+        }
+        Problem::SelectionValueGone {
+            model,
+            field,
+            value,
+            record,
+            accepted,
+        } => {
+            // Enough to pick from; longer lists are in core.
+            const NAMED: usize = 8;
+            let by = if record.is_empty() {
+                String::new()
+            } else {
+                format!(", set by record {record}")
+            };
+            let keys = if accepted.len() <= NAMED {
+                format!(" It accepts: {}.", accepted.join(", "))
+            } else {
+                String::new()
+            };
+            plain(
+                PtxCode::F208,
+                format!("{model}.{field} '{value}'"),
+                format!(
+                    "Selection field {model}.{field} no longer accepts '{value}' in {target}{by}: Odoo raises ValueError when it loads the file.{keys}"
+                ),
+            )
+        }
         Problem::ApiGone { api, how } => Classified {
             // What a class sets and Odoo no longer reads is ignored: how much
             // that matters depends on the attribute.
@@ -258,8 +302,11 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
             PtxCode::A102,
             api.clone(),
             format!(
-                "{api} is deprecated in {target} ({}): it still works, but core warns that it will go.",
-                api_use(how)
+                "{api} is deprecated in {target} ({}): it still works, but core warns that it will go.{}",
+                api_use(how),
+                api_note(version, api)
+                    .map(|note| format!(" {note}"))
+                    .unwrap_or_default()
             ),
         ),
         Problem::ConfigKeyGone { key, how, in_tests } => {
@@ -1065,6 +1112,7 @@ fn api_use(how: &ApiUse) -> String {
     match how {
         ApiUse::Import => "imported".to_string(),
         ApiUse::Attribute => "used through an imported module".to_string(),
+        ApiUse::Decorator => "used as a decorator".to_string(),
         ApiUse::Call(model) => format!("called on {model} records"),
         ApiUse::Read(model) => format!("used on {model} records"),
         ApiUse::OrmCall(model) => {
@@ -1089,6 +1137,7 @@ fn code_use(how: CodeUse) -> &'static str {
         CodeUse::Base64Bytes => "written as base64 bytes",
         CodeUse::Base64Decoded => "decoded from base64",
         CodeUse::Import => "import",
+        CodeUse::JsonRoute => "route type",
         CodeUse::ConfigItem
         | CodeUse::ConfigGet
         | CodeUse::ConfigSet
