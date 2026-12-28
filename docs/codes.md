@@ -176,6 +176,36 @@ Replace or remove the parameter.
 `bypass_search_access` skips the access rights of the other model when
 searching. Keep it only if you wanted that.
 
+## PTX-F207: Core now has a field you added
+
+The message says which of three cases it is.
+
+**Another type or comodel.** Odoo keeps the declaration that loads last, so
+either core or your module gets a field it does not expect. Rename yours.
+
+As an error, both keep their values in the column of the same name. Core loads
+first and converts it: text that is no number, or an id the other model does not
+have, stops the upgrade there, before any migration script of your module runs.
+So rename the column before you upgrade, in the source version or by hand:
+
+```sql
+ALTER TABLE sale_order RENAME COLUMN reviewer_id TO custom_reviewer_id;
+```
+
+**The same type, but core's is computed.** Odoo merges the two declarations, so
+yours takes core's `compute` and is no longer stored. The old values stay in the
+column, but nothing reads them. Use core's field, or rename yours and move the
+values:
+
+```python
+# migrations/19.0.1.0.0/pre-migration.py
+def migrate(cr, version):
+    cr.execute("ALTER TABLE sale_order_line RENAME COLUMN cost TO custom_cost")
+```
+
+**Alike (info).** Core may now do what your module adds. Compare the two, and
+drop the field, or the module, if it does.
+
 ## PTX-P401: You extend a method that is gone
 
 `super()` raises `AttributeError`. Find what core calls instead: the evidence

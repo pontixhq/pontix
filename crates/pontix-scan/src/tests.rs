@@ -2114,6 +2114,123 @@ fn field_parameters_the_target_field_class_no_longer_knows_are_warnings() {
 }
 
 #[test]
+fn fields_the_target_now_has_too_are_told_by_what_the_two_come_to() {
+    use pontix_core::{PtxCode, Severity};
+
+    const FILE: &str = "custom_sale/models.py";
+    const CORE: &str = "sale/models.py";
+    // The field, the module's type and comodel, core's, whether core
+    // computes it, and the severity.
+    let cases = [
+        (
+            "alike",
+            FieldType::Float,
+            None,
+            FieldType::Float,
+            None,
+            false,
+            Severity::Info,
+        ),
+        (
+            "logo",
+            FieldType::Binary,
+            None,
+            FieldType::Image,
+            None,
+            false,
+            Severity::Info,
+        ),
+        (
+            "cost",
+            FieldType::Float,
+            None,
+            FieldType::Float,
+            None,
+            true,
+            Severity::Warning,
+        ),
+        (
+            "code",
+            FieldType::Char,
+            None,
+            FieldType::Selection,
+            None,
+            false,
+            Severity::Warning,
+        ),
+        (
+            "ref",
+            FieldType::Char,
+            None,
+            FieldType::Integer,
+            None,
+            false,
+            Severity::Error,
+        ),
+        (
+            "owner_id",
+            FieldType::Many2one,
+            Some("custom.owner"),
+            FieldType::Many2one,
+            Some("res.partner"),
+            false,
+            Severity::Error,
+        ),
+    ];
+    let (mut source, mut target) = (source(), target());
+    let sale = |addons: &mut Addons, module: &str, fields: Vec<FieldDef>| {
+        let module = (addons.modules.iter_mut())
+            .find(|found| found.name.as_str() == module)
+            .expect("the module");
+        module.models[0].fields.extend(fields);
+    };
+    let declared = |file: &str, own: bool| -> Vec<FieldDef> {
+        (cases.iter().zip(100..))
+            .map(|(case, line)| {
+                let (name, custom, custom_to, core, core_to, computed, _) = case;
+                let (field_type, comodel) = if own {
+                    (custom, custom_to)
+                } else {
+                    (core, core_to)
+                };
+                let compute = if !own && *computed {
+                    Written::Value("_compute_cost".to_string())
+                } else {
+                    Written::Absent
+                };
+                FieldDef {
+                    attrs: FieldAttrs {
+                        compute,
+                        ..FieldAttrs::default()
+                    },
+                    ..field(file, name, field_type.clone(), *comodel, line)
+                }
+            })
+            .collect()
+    };
+    sale(&mut source, "custom_sale", declared(FILE, true));
+    sale(&mut target, "custom_sale", declared(FILE, true));
+    sale(&mut target, "sale", declared(CORE, false));
+    let mut told: Vec<(String, Severity)> = report(&scan(
+        &source,
+        &target,
+        &[ModuleName::new("custom_sale")],
+        &[],
+    ))
+    .findings
+    .into_iter()
+    .filter(|finding| finding.code == PtxCode::F207)
+    .map(|finding| (finding.subject, finding.severity))
+    .collect();
+    told.sort();
+    let mut expected: Vec<(String, Severity)> = (cases.iter())
+        .map(|case| (format!("sale.order.{}", case.0), case.6))
+        .collect();
+    expected.sort();
+    assert_eq!(told, expected);
+}
+
+#[test]
 fn data_files_that_need_demo_records_are_warnings() {
     use pontix_core::PtxCode;
 

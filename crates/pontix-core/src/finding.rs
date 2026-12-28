@@ -54,6 +54,8 @@ pub enum PtxCode {
     /// A field is declared with a parameter its field class no longer
     /// knows: Odoo ignores it, with a warning in the log.
     F206,
+    /// A field the module adds to a model now exists there without it.
+    F207,
     /// A core method the module overrides with `super()` is gone.
     P401,
     /// A core method the module overrides takes other parameters.
@@ -164,6 +166,7 @@ impl PtxCode {
             Self::F203 => "PTX-F203",
             Self::F205 => "PTX-F205",
             Self::F206 => "PTX-F206",
+            Self::F207 => "PTX-F207",
             Self::P401 => "PTX-P401",
             Self::P402 => "PTX-P402",
             Self::P403 => "PTX-P403",
@@ -204,6 +207,7 @@ impl PtxCode {
             Self::M003
             | Self::F205
             | Self::F206
+            | Self::F207
             | Self::P402
             | Self::P403
             | Self::P404
@@ -231,6 +235,7 @@ impl PtxCode {
             Self::M104 | Self::D902 | Self::D903 | Self::D904 | Self::D905 => Category::DataRisk,
             Self::F205
             | Self::F206
+            | Self::F207
             | Self::P402
             | Self::P403
             | Self::P404

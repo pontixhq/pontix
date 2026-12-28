@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
     ApiDecorator, ChangeSet, CodeRoot, CodeUse, DiagnosticKind, Element, FieldDef, FieldName,
-    Location, MethodDef, ModelBase, ModelDef, ModelKind, ModelName, ModuleName, OdooVersion,
-    Precision, Record, RefKind, Rename, View, Written, XmlRef,
+    FieldType, Location, MethodDef, ModelBase, ModelDef, ModelKind, ModelName, ModuleName,
+    OdooVersion, Precision, Record, RefKind, Rename, Storage, View, Written, XmlRef,
 };
 use pontix_index::Assets;
 use pontix_index::registry::{self, MethodView, ModelView, Xmlid, qualified};
@@ -24,7 +24,8 @@ mod code;
 mod js;
 mod qweb;
 use crate::{
-    ApiUse, Evidence, Issue, ModelUse, PathUse, Problem, Renamed, Since, defining, derived,
+    ApiUse, Evidence, FieldClash, Issue, ModelUse, PathUse, Problem, Renamed, Since, defining,
+    derived,
 };
 
 /// Where Odoo 19 names a class's model: only a string `_inherit` becomes
@@ -1436,6 +1437,7 @@ impl Checker<'_, '_, '_, '_> {
             .get(model)
             .and_then(|view| view.field(&field.name))
         else {
+            self.name_taken(model, field);
             return;
         };
         let Some(core) = target.core.get(model) else {
@@ -1472,6 +1474,69 @@ impl Checker<'_, '_, '_, '_> {
             ),
             _ => {}
         }
+    }
+
+    /// A field the class adds to a core model, which the target has without
+    /// it.
+    fn name_taken(&mut self, model: &ModelName, field: &FieldDef) {
+        let (source, target) = (&self.versions.source, &self.versions.target);
+        let new = source
+            .core
+            .get(model)
+            .filter(|view| !view.delegated_fields.contains_key(&field.name))
+            .and_then(|_| target.core.get(model)?.field(&field.name));
+        let Some(other) = new else {
+            return;
+        };
+        let kept = |models: &BTreeMap<ModelName, ModelView<'_>>| {
+            let view = models.get(model)?;
+            Some(view.storage(view.field(&field.name)?))
+        };
+        let (before, after) = (kept(&source.models), kept(&target.models));
+        let told = |field_type: &FieldType, comodel: Option<&ModelName>| match comodel {
+            Some(comodel) => format!("{field_type} to {comodel}"),
+            None => field_type.to_string(),
+        };
+        let installed = (other.modules.iter()).any(|module| self.scope.1.has(module));
+        let comodel = other.comodel.map(|(comodel, _)| comodel);
+        let repointed =
+            matches!((&field.comodel, comodel), (Some(own), Some(other)) if own != other);
+        // An `Image` is a `Binary` that resizes what it is given.
+        let image = |of: &FieldType| matches!(of, FieldType::Binary | FieldType::Image);
+        let same = field.field_type == *other.field_type
+            || (image(&field.field_type) && image(other.field_type));
+        let clash = if !same || repointed {
+            FieldClash::Differs {
+                own: told(&field.field_type, field.comodel.as_ref()),
+                other: told(other.field_type, comodel),
+                column: installed
+                    && before == Some(Storage::Column)
+                    && kept(&target.core) == Some(Storage::Column)
+                    && (repointed || !alike(&field.field_type, other.field_type)),
+            }
+        } else if before.and_then(Storage::holds_data) == Some(true)
+            && after == Some(Storage::NotStored)
+        {
+            FieldClash::NotStored
+        } else {
+            FieldClash::Alike
+        };
+        self.push(
+            &field.location,
+            Problem::FieldNameTaken {
+                model: model.clone(),
+                field: field.name.clone(),
+                by: other.owner.clone(),
+                installed,
+                clash,
+            },
+            Since::Upgrade,
+            Evidence {
+                before: None,
+                after: Some(other.first.clone()),
+                rule: None,
+            },
+        );
     }
 
     /// The parameters a field is declared with that its field class knew
@@ -1823,6 +1888,14 @@ fn locator(spec: &Element) -> String {
         .map(|(name, value)| format!(" {name}=\"{value}\""))
         .collect();
     format!("<{}{attributes}>", spec.tag)
+}
+
+/// Whether a column of one type takes the values of the other unharmed.
+fn alike(one: &FieldType, other: &FieldType) -> bool {
+    use FieldType::{Char, Float, Html, Monetary, Reference, Selection, Text};
+    let text = |of: &FieldType| matches!(of, Char | Html | Reference | Selection | Text);
+    let number = |of: &FieldType| matches!(of, Float | Monetary);
+    one == other || (text(one) && text(other)) || (number(one) && number(other))
 }
 
 fn since(worked_before: bool) -> Since {

@@ -208,6 +208,20 @@ pub enum Problem {
         /// Core's type in the target version.
         to: FieldType,
     },
+    /// A field the module adds to a model of another module now exists there
+    /// without it.
+    FieldNameTaken {
+        /// The model.
+        model: ModelName,
+        /// The field.
+        field: FieldName,
+        /// The module that declares it in the target.
+        by: ModuleName,
+        /// Whether the upgraded module installs that one.
+        installed: bool,
+        /// What two declarations of one field come to.
+        clash: FieldClash,
+    },
     /// A core method the module overrides is gone from core.
     OverriddenMethodGone {
         /// The model.
@@ -595,6 +609,28 @@ pub enum Problem {
         /// Whether it is read in the module's tests.
         in_tests: bool,
     },
+}
+
+/// What a module's field and one of the same name in the target come to.
+/// Odoo merges the arguments of two declarations of one type, and keeps only
+/// the later one of two types (`odoo/orm/fields.py`, `_get_attrs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldClash {
+    /// They differ in type, or in the model they point to: Odoo keeps the
+    /// one that loads last.
+    Differs {
+        /// The module's, such as `Many2one to my.model`.
+        own: String,
+        /// The other.
+        other: String,
+        /// Whether both keep values of different kinds in one column, which
+        /// Odoo converts as soon as the other module loads.
+        column: bool,
+    },
+    /// Together they make a field that is computed and no longer stored.
+    NotStored,
+    /// They are alike: the target may now do what the module adds.
+    Alike,
 }
 
 /// What becomes of data a module stored once its port is installed.

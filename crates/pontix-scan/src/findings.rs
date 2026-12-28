@@ -9,7 +9,8 @@ use pontix_core::{
 };
 
 use crate::{
-    ApiUse, ConfigKindChange, ConfigRead, Issue, ModelUse, PathUse, PortLoss, Problem, Scan, Since,
+    ApiUse, ConfigKindChange, ConfigRead, FieldClash, Issue, ModelUse, PathUse, PortLoss, Problem,
+    Scan, Since,
 };
 
 /// What Pontix does not check yet. A report always lists them, so that no
@@ -482,6 +483,54 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 "Core field {model}.{field}, declared again here, changes type from {from} to {to}."
             ),
         ),
+        Problem::FieldNameTaken {
+            model,
+            field,
+            by,
+            installed,
+            clash,
+        } => {
+            let new = format!("Module {by} of {target} has a field {model}.{field} of its own");
+            let new = if *installed {
+                new
+            } else {
+                format!("{new}, which clashes with this one where both are installed")
+            };
+            let message = match clash {
+                FieldClash::Differs { own, other, column } => {
+                    let (harm, fix) = if *column {
+                        (
+                            format!(
+                                " The upgrade first turns the column into {other}, which can change its values or stop the upgrade."
+                            ),
+                            "Rename the field, and its column before the upgrade: a migration script of this module runs too late.",
+                        )
+                    } else {
+                        (
+                            String::new(),
+                            "Rename the field, and move its data in a migration script.",
+                        )
+                    };
+                    format!(
+                        "{new}: {other}, where this one is {own}. Odoo keeps the one that loads last, so code that expects the other breaks.{harm} {fix}"
+                    )
+                }
+                FieldClash::NotStored => format!(
+                    "{new}, which is not stored. Odoo merges the two, so neither is this one any more: its old values are no longer read. Use the new field, or rename this one and move its data in a migration script."
+                ),
+                FieldClash::Alike => format!(
+                    "{new}, of the same type: {by} may now do what this module adds. Check whether you still need the field, or the module."
+                ),
+            };
+            Classified {
+                severity: match clash {
+                    FieldClash::Differs { column: true, .. } => Some(Severity::Error),
+                    FieldClash::Alike => Some(Severity::Info),
+                    _ => None,
+                },
+                ..plain(PtxCode::F207, format!("{model}.{field}"), message)
+            }
+        }
         Problem::RedeclaredFieldGone { model, field } => plain(
             PtxCode::F205,
             format!("{model}.{field}"),
