@@ -240,7 +240,15 @@ the old code:
 - a field that is no longer stored, or a model that is gone (`PTX-D901`):
   the old values stay in the database, where nothing reads them;
 - a stored field of another type (`PTX-D903`), unless every value keeps its
-  meaning, as from `Char` to `Text` or from `Integer` to `Float`.
+  meaning, as from `Char` to `Text` or from `Integer` to `Float`;
+- a selection key your module had, on its own field or added to another one,
+  that is no longer accepted (`PTX-D902`): Odoo leaves the old value in the
+  rows that hold it;
+- a relation that points to another model (`PTX-D905`): the ids in a
+  `Many2one` column stand for other records there, and one that stands for
+  none stops the update. A `Many2many` starts empty, or keeps the wrong ids
+  when `relation=` names its table. If the new model is probably the old one
+  renamed, a `Many2one` is an `info`.
 
 Nothing is said about data Odoo works out again or cleans up: related
 fields, computed ones users cannot write, and transient models. Core's data
@@ -256,8 +264,10 @@ does not run, such as `post_migrate.py`, is named in the finding.
 A module without a port, or one Pontix cannot read or install, gets a note
 that it is not compared. Give `--deps` and `--deps-to` as for any plan.
 
-Not compared yet: the choices of a selection field, the model a relation
-points to, and scripts outside the module (`--upgrade-path`). A common name
+A change made by another module, while the port declares the field as before,
+is not reported here. Selection keys Pontix cannot read (a method, a
+variable) are not compared, and neither are scripts outside the module
+(`--upgrade-path`). A common name
 such as `name` or `state` may appear in a script for another reason: read
 the notes.
 
@@ -429,10 +439,10 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-X306 | error | A QWeb template (a `<template>`, or a view whose root is `<t>`) uses a directive the source's `ir.qweb` compiles and the target's no longer does, such as `t-esc` and `t-raw` in 20.0: Odoo only logs it as unknown and renders nothing for it, so the report or page loses that content without an error. The fix is `t-out`. Odoo 20.0's `upgrade_code` (`owl3-migration`) rewrites `t-esc` only in `static/` files, so these templates are left to you, and it never rewrites `t-raw`. Directives an inheriting template sets with `<attribute name="t-esc">` count; a `t-esc` a spec only matches on does not. Views the web client renders (kanban and the like) are not checked here. |
 | PTX-T802 | warning | Tests use records only demo data creates, and 19.0 makes databases without demo data unless run with `--with-demo`. Records are found through `env.ref()`, and reports through `_get_report_from_name()` or rendered by reference (see `PTX-R601`), with a literal name or a name the file binds to one literal. One finding per module. |
 | PTX-D901 | warning | A stored column or table goes away, and nothing Pontix finds takes its place: its data is lost unless an upgrade script moves it. The message names the module that has it in the target, if the upgrade does not install it (`res.partner.mobile` is in OCA's `partner_mobile` in 19.0). Info when a likely successor is found (a `high` or `medium` suggestion): the upgrade scripts usually move the data there. With `--ported`: a stored field or a model of your module its port no longer has or stores, and no migration script Odoo runs names. |
-| PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. |
+| PTX-D902 | warning | A selection field no longer accepts keys stored rows may hold. With `--ported`: keys your module brought, which its port no longer has. |
 | PTX-D903 | warning | A stored field changes type: its data must be converted. With `--ported`: a field of your module, whose old values may not fit the type its port gives it. |
 | PTX-D904 | warning | The module finds a decimal precision by a name (`digits="..."`, `precision_get("...")`) that no module declares in 19.0 any more: Odoo rounds with 2 digits instead, without a warning. When a record with the same external id is still there under another name, the message gives it (`Product Unit of Measure` is now `Product Unit`). |
-| PTX-D905 | warning | A stored `Many2one` or `Many2many` of the module points at a core model that is gone, such as `stock.valuation.layer` in 19.0. Its ids stand for other records, or none, in any other model: map them in a migration script. Info when a new model probably continues it (the suggestion), whose table may keep the ids. Not reported for related fields, computed ones users cannot write, and fields declared on an abstract model. |
+| PTX-D905 | warning | A stored `Many2one` or `Many2many` of the module points at a core model that is gone, such as `stock.valuation.layer` in 19.0. Its ids stand for other records, or none, in any other model: map them in a migration script. Info when a new model probably continues it (the suggestion), whose table may keep the ids. Not reported for related fields, computed ones users cannot write, and fields declared on an abstract model. With `--ported`: a relation of your module its port points to another model. |
 
 ## What Pontix checks and how
 

@@ -504,6 +504,9 @@ allowed.
 SELECT state, count(*) FROM pos_order GROUP BY state;
 ```
 
+For a choice of your own module, found with `--ported`, map it in a
+`pre-migration.py` of the port: Odoo leaves the old value in place.
+
 ## PTX-D903: A stored field changes type
 
 Odoo or its upgrade scripts usually convert the column. Check a few rows after
@@ -523,9 +526,14 @@ digits and says nothing.
 +digits="Product Unit"
 ```
 
-## PTX-D905: A column holds ids of a model that is gone
+## PTX-D905: A column holds ids of another model
 
 An id means something only next to its model. Before you point the field at
 another model, map the old ids in a migration script, or check that the upgrade
 scripts did. For a model that was only renamed the ids may still fit: compare a
 few rows.
+
+With `--ported`, the old model may still be there and the port simply points
+elsewhere. The advice is the same: map the ids before the update, as Odoo
+keeps them as they are and stops when one does not exist in the new model.
+Copy the links of a `Many2many` to its new relation table.

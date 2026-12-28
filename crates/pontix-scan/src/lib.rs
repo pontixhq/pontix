@@ -616,6 +616,20 @@ pub enum PortLoss {
         /// Type in the port.
         to: FieldType,
     },
+    /// The relation points to another model, where the old ids stand for
+    /// other records.
+    Repointed {
+        /// Model in the old version.
+        from: ModelName,
+        /// Model in the port.
+        to: ModelName,
+        /// Whether it is a `Many2many`, whose ids are in a relation table.
+        many: bool,
+        /// Whether the new model is probably the old one, renamed.
+        continued: bool,
+    },
+    /// The selection no longer accepts these keys, which the module brought.
+    Keys(Vec<String>),
 }
 
 /// A key of the server configuration the module reads holds another kind

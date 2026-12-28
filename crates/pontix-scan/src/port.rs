@@ -1,5 +1,6 @@
 //! What the port of a module does to the data its old version stored: fields
-//! and models the port no longer has or stores, and fields of another type.
+//! and models the port no longer has or stores, fields of another type or
+//! that point to another model, and selection keys it no longer accepts.
 //! Odoo's upgrade scripts know nothing of these modules, so only a script of
 //! the port itself can move the data.
 
@@ -9,11 +10,11 @@ use std::path::Path;
 
 use pontix_core::resolve::{model_kind, model_name};
 use pontix_core::{
-    Change, DiagnosticKind, FieldName, FieldType, Location, ModelBase, ModelKind, ModelName,
-    ModuleName, OdooVersion, Storage,
+    Change, ChangeSet, Confidence, DiagnosticKind, FieldDef, FieldName, FieldType, Location,
+    ModelBase, ModelKind, ModelName, ModuleName, OdooVersion, Rename, Storage, Written,
 };
 use pontix_index::registry::{ModelView, models};
-use pontix_index::{Addons, InstallOptions, MAX_FILE_SIZE, Module, install_with};
+use pontix_index::{Addons, InstallOptions, Installation, MAX_FILE_SIZE, Module, install_with};
 
 use crate::{Evidence, Issue, PortLoss, Problem, Scan, Since, behind_gone, data, derived};
 
@@ -73,7 +74,12 @@ pub fn compare_port(
     let lost: Vec<Lost<'_>> = changes
         .changes
         .iter()
-        .flat_map(|change| lost(change, &views, &old_modules, source.version))
+        .flat_map(|change| match change {
+            Change::SelectionKeysRemoved { .. } => {
+                lost_keys(change, &views, &before, &old_modules, source.version)
+            }
+            _ => lost(change, &changes, &views, &old_modules, source.version),
+        })
         .collect();
 
     let mut issues = Vec::new();
@@ -102,6 +108,9 @@ pub fn compare_port(
         let scripts = scripts((old, source.version), (new, ported.version));
         let mut handled: Vec<String> = Vec::new();
         for lost in lost.iter().filter(|lost| lost.module == *name) {
+            if kept_as_written(new, lost, ported.version) {
+                continue;
+            }
             let naming: Vec<&Script> = scripts
                 .iter()
                 .filter(|script| script.names(lost.model, lost.field))
@@ -166,6 +175,7 @@ pub fn compare_port(
 /// module is not, as they do not know that model.
 fn lost<'c>(
     change: &'c Change,
+    changes: &ChangeSet,
     views: &'c BTreeMap<ModelName, ModelView<'_>>,
     modules: &[&Module],
     version: OdooVersion,
@@ -214,6 +224,34 @@ fn lost<'c>(
             };
             (model, Some(field), before, Some(after), loss)
         }
+        // With another type as well, that is what the finding says.
+        Change::FieldComodelChanged {
+            model,
+            field,
+            from,
+            to,
+            before,
+            after,
+        } if !retyped(changes, model, field) => {
+            let whole = views
+                .get(model)
+                .and_then(|view| Some((view, view.field(field)?)));
+            let Some((view, whole)) = whole.filter(|(view, whole)| holds(view.storage(whole)))
+            else {
+                return Vec::new();
+            };
+            let many = view.storage(whole) == Storage::RelationTable;
+            let loss = PortLoss::Repointed {
+                from: from.clone(),
+                to: to.clone(),
+                many,
+                // A model that only took another name keeps its ids, once
+                // its table is renamed. A relation table is named after both
+                // models, so it has to be renamed too.
+                continued: !many && continues(changes, from, to),
+            };
+            (model, Some(field), before, Some(after), loss)
+        }
         _ => return Vec::new(),
     };
     let Some(view) = views.get(model) else {
@@ -247,12 +285,7 @@ fn lost<'c>(
         let Some(module) = holding(before).or(owner) else {
             return Vec::new();
         };
-        let declared: Vec<_> = module
-            .models
-            .iter()
-            .filter(|def| *model_name(def, version) == *model)
-            .filter_map(|def| def.field(field.as_str()))
-            .collect();
+        let declared = declarations(module, model, field, version);
         let params: Vec<_> = declared
             .iter()
             .flat_map(|field| field.params.clone())
@@ -288,6 +321,122 @@ fn lost<'c>(
     });
     let own = owner.map(|module| found(module, None, before, before, None, loss));
     own.into_iter().chain(fields).collect()
+}
+
+/// Whether the port still declares the field as the old module did, so that
+/// another module, core's for one, is what changes it.
+fn kept_as_written(port: &Module, lost: &Lost<'_>, version: OdooVersion) -> bool {
+    let Some(field) = lost.field else {
+        return false;
+    };
+    let declared = declarations(port, lost.model, field, version);
+    declared.iter().any(|def| match &lost.loss {
+        PortLoss::Retyped { from, .. } => def.field_type == *from,
+        PortLoss::Repointed { from, .. } => def.comodel.as_ref() == Some(from),
+        PortLoss::Keys(keys) => keys.iter().all(|key| brings(def, key)),
+        _ => false,
+    })
+}
+
+/// Whether the declaration lists the selection key.
+fn brings(def: &FieldDef, key: &String) -> bool {
+    [&def.attrs.selection, &def.attrs.selection_add]
+        .into_iter()
+        .any(|written| matches!(written, Written::Value(keys) if keys.contains(key)))
+}
+
+fn retyped(changes: &ChangeSet, model: &ModelName, field: &FieldName) -> bool {
+    changes.changes.iter().any(|change| {
+        matches!(change, Change::FieldTypeChanged { model: m, field: f, .. } if m == model && f == field)
+    })
+}
+
+/// Whether `to` is probably `from` under another name.
+fn continues(changes: &ChangeSet, from: &ModelName, to: &ModelName) -> bool {
+    changes.renames.iter().any(|rename| {
+        matches!(rename, Rename::Model { from: old, to: new, merged: false, confidence, .. }
+            if old == from && new == to && *confidence > Confidence::Low)
+    })
+}
+
+/// The selection keys each of `modules` brought, to a field of its own or of
+/// another module, that no module accepts any more. Those core had too are
+/// core's.
+fn lost_keys<'c>(
+    change: &'c Change,
+    views: &BTreeMap<ModelName, ModelView<'_>>,
+    before: &Installation<'_>,
+    modules: &[&Module],
+    version: OdooVersion,
+) -> Vec<Lost<'c>> {
+    let Change::SelectionKeysRemoved {
+        model,
+        field,
+        keys,
+        storage,
+        before: at,
+        after,
+    } = change
+    else {
+        return Vec::new();
+    };
+    let kept = views
+        .get(model)
+        .filter(|view| storage.holds_data() == Some(true) && view.base != ModelBase::Transient);
+    let Some(whole) = kept.and_then(|view| view.field(field)) else {
+        return Vec::new();
+    };
+    let brought = |module: &Module, key: &String| {
+        declarations(module, model, field, version)
+            .into_iter()
+            .any(|def| brings(def, key))
+    };
+    let ours = |module: &Module| modules.iter().any(|ours| ours.name == module.name);
+    modules
+        .iter()
+        .filter_map(|module| {
+            let lost: Vec<String> = keys
+                .iter()
+                .filter(|key| {
+                    brought(module, key)
+                        && !before
+                            .modules
+                            .iter()
+                            .any(|other| !ours(other) && brought(other, key))
+                })
+                .cloned()
+                .collect();
+            let declared = declarations(module, model, field, version);
+            let params: Vec<_> = declared.iter().flat_map(|def| def.params.clone()).collect();
+            if lost.is_empty() || derived(&whole.attrs, &params) {
+                return None;
+            }
+            Some(Lost {
+                module: module.name.clone(),
+                model,
+                field: Some(field),
+                at: declared.last()?.location.clone(),
+                before: at,
+                after: Some(after),
+                loss: PortLoss::Keys(lost),
+            })
+        })
+        .collect()
+}
+
+/// Every declaration of the field in the module.
+fn declarations<'a>(
+    module: &'a Module,
+    model: &ModelName,
+    field: &FieldName,
+    version: OdooVersion,
+) -> Vec<&'a FieldDef> {
+    module
+        .models
+        .iter()
+        .filter(|def| *model_name(def, version) == *model)
+        .filter_map(|def| def.field(field.as_str()))
+        .collect()
 }
 
 fn module<'a>(addons: &'a Addons, name: &ModuleName) -> Option<&'a Module> {

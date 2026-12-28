@@ -880,6 +880,30 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                     format!("changes stored field {subject} from {from} to {to}"),
                     "the old values may not fit, and Odoo does not check them",
                 ),
+                PortLoss::Repointed {
+                    from,
+                    to,
+                    many,
+                    continued,
+                } => (
+                    PtxCode::D905,
+                    format!("points {subject} to {to} instead of {from}"),
+                    if *many {
+                        "the field starts empty, or its old ids stand for other records"
+                    } else if *continued {
+                        "it is probably the same model renamed, and the old ids only fit if the upgrade renames its table"
+                    } else {
+                        "the old ids stand for other records there, or for none, which stops the update"
+                    },
+                ),
+                PortLoss::Keys(keys) => (
+                    PtxCode::D902,
+                    format!(
+                        "no longer accepts {} in selection field {subject}",
+                        keys.join(", ")
+                    ),
+                    "Odoo leaves the old value in the rows that hold it",
+                ),
             };
             let unless = if elsewhere.is_empty() {
                 String::new()
@@ -893,6 +917,14 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 None => "No migration script of the port names it.".to_string(),
             };
             Classified {
+                severity: matches!(
+                    loss,
+                    PortLoss::Repointed {
+                        continued: true,
+                        ..
+                    }
+                )
+                .then_some(Severity::Info),
                 suggestion: renamed.as_ref().map(|renamed| Suggestion {
                     rename_to: named(&renamed.to.0, &renamed.to.1),
                     confidence: renamed.confidence,

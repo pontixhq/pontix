@@ -457,6 +457,85 @@ fn a_port_is_compared_with_the_data_the_old_module_stored() {
 }
 
 #[test]
+fn a_port_is_compared_by_selection_keys_and_by_where_relations_point() {
+    let (trees, args) = with_port();
+    let models = "class Kind(models.Model):\n    _name = 'my.kind'\n    label = fields.Char()\n\n\
+                  class Tag(models.Model):\n    _name = 'my.tag'\n    label = fields.Char()\n\n";
+    for core in ["core18", "core19"] {
+        trees.write(
+            &format!("{core}/odoo/addons/base/models.py"),
+            "class Partner(models.Model):\n    _name = 'res.partner'\n    name = fields.Char()\n\
+             \x20   kind = fields.Selection([('person', 'P'), ('gone', 'G')])\n",
+        );
+    }
+    // Core drops a key of its own: not the port's doing.
+    trees.write(
+        "core19/odoo/addons/base/models.py",
+        "class Partner(models.Model):\n    _name = 'res.partner'\n    name = fields.Char()\n\
+         \x20   kind = fields.Selection([('person', 'P')])\n",
+    );
+    trees.write(
+        "custom/my_partner/models.py",
+        &format!(
+            "{models}class Partner(models.Model):\n    _inherit = 'res.partner'\n\
+             \x20   kind = fields.Selection(selection_add=[('shop', 'S'), ('gone', 'G')])\n\
+             \x20   x_state = fields.Selection([('new', 'N'), ('old', 'O'), ('done', 'D')])\n\
+             \x20   x_open = fields.Selection([('new', 'N'), ('old', 'O')])\n\
+             \x20   x_kind_id = fields.Many2one('my.kind')\n\
+             \x20   x_kind_ids = fields.Many2many('my.kind')\n\
+             \x20   x_same_id = fields.Many2one('my.kind')\n\
+             \x20   x_line_ids = fields.One2many('my.kind', 'x')\n\
+             \x20   x_shown_id = fields.Many2one('my.kind', compute='_c')\n"
+        ),
+    );
+    trees.write(
+        "ported/my_partner/models.py",
+        &format!(
+            "{models}class Partner(models.Model):\n    _inherit = 'res.partner'\n\
+             \x20   x_state = fields.Selection([('new', 'N'), ('done', 'D')])\n\
+             \x20   x_open = fields.Selection('_keys')\n\
+             \x20   x_kind_id = fields.Many2one('my.tag')\n\
+             \x20   x_kind_ids = fields.Many2many('my.tag')\n\
+             \x20   x_same_id = fields.Many2one('my.kind')\n\
+             \x20   x_line_ids = fields.One2many('my.tag', 'x')\n\
+             \x20   x_shown_id = fields.Many2one('my.tag', compute='_c')\n"
+        ),
+    );
+    let (text, _) = plan(&args, false).expect("a report");
+    for expected in [
+        "PTX-D902  The port no longer accepts shop in selection field res.partner.kind: Odoo leaves the old value",
+        "PTX-D902  The port no longer accepts old in selection field res.partner.x_state",
+        "PTX-D905  The port points res.partner.x_kind_id to my.tag instead of my.kind: the old ids stand for other records",
+        "PTX-D905  The port points res.partner.x_kind_ids to my.tag instead of my.kind: the field starts empty",
+        "Custom modules: 0 error(s) · 4 warning(s)",
+    ] {
+        assert!(text.contains(expected), "{expected}\nnot in {text}");
+    }
+
+    // Another module of 19.0 points the same field elsewhere: the port
+    // itself did not.
+    trees.write(
+        "core19/addons/clash/__manifest__.py",
+        "{'name': 'Clash', 'version': '19.0.1.0.0', 'depends': ['my_partner'], 'auto_install': True}",
+    );
+    trees.write("core19/addons/clash/__init__.py", "from . import models\n");
+    trees.write(
+        "core19/addons/clash/models.py",
+        "class Partner(models.Model):\n    _inherit = 'res.partner'\n\
+         \x20   x_same_id = fields.Many2one('my.tag')\n",
+    );
+    let (text, _) = plan(&args, false).expect("a report");
+    assert!(!text.contains("x_same_id"), "{text}");
+
+    trees.write(
+        "ported/my_partner/migrations/19.0.1.0.0/pre-move.py",
+        "def migrate(cr, version):\n    fix(cr, 'x_state', 'x_kind_id', 'x_kind_ids', 'kind')\n",
+    );
+    let (text, _) = plan(&args, false).expect("a report");
+    assert!(text.contains("0 error(s) · 0 warning(s)"), "{text}");
+}
+
+#[test]
 fn a_port_that_cannot_be_compared_is_said_so() {
     let (trees, args) = with_port();
     trees.write("custom/my_other/__init__.py", "");
