@@ -5,45 +5,50 @@ modules only. This page gives the method first, then the numbers, then
 every miss and every false alarm, so that anyone can check them and run
 them again.
 
-> First results: 7 rounds, 29 modules, Pontix `1d7186a` (7 December
-> 2026). Values still marked `TODO` belong to steps not done yet: the
-> second writer of keys and the corpus sample. Read
-> [Threats to validity](#threats-to-validity) before quoting a number: the
-> rounds below were also used to improve Pontix, so they flatter it.
+> **The figures to quote are those of the blind rounds**, on modules drawn
+> at random and kept out of development:
+>
+> | | Rounds 8 to 10, OCA modules | Round 11, company modules | Together |
+> | --- | --- | --- | --- |
+> | Modules | 15 | 10, each from another company | 25 |
+> | Recall | 78.7% (37 of 47) | 75.0% (36 of 48) | 76.8% (73 of 95) |
+> | Recall without the manifest version | 68.8% (22 of 32) | 68.4% (26 of 38) | 68.6% (48 of 70) |
+> | Precision, errors and warnings | 95.2% (40 of 42) | 92.2% (47 of 51) | 93.5% (87 of 93) |
+> | Precision, all findings | 90.6% (48 of 53) | 91.8% (56 of 61) | 91.2% (104 of 114) |
+>
+> Every module needs a new manifest version and Pontix never misses it, so
+> the second recall says more. The rounds used four Pontix commits; see
+> [Blind rounds](#blind-rounds) for the intervals and every miss. Rounds 1
+> to 7 (29 modules) were also used to improve Pontix, so they flatter it.
+> The files behind the numbers are in [`validation/`](validation). Values
+> still marked `TODO` belong to steps not done yet.
 
-> Blind round 8 (8 December 2026, Pontix `a1a7c67`, 5 modules drawn at
-> random): recall 77.8% (14 of 18 required keys), 93.3% on what Pontix
-> covers, precision 100% (16 of 16 errors and warnings). See
-> [Blind rounds](#blind-rounds); its keys come from one writer only.
-
-> Blind round 9 (9 December 2026, Pontix `dac5a90`, 5 modules drawn at
-> random): recall 85.7% (12 of 14 required keys), 92.3% on what Pontix
-> covers, precision 100% (13 of 13 errors and warnings). Keys from one
-> writer only.
-
-> Blind round 10 (9 December 2026, Pontix `93c3037`, 5 modules drawn at
-> random): recall 73.3% (11 of 15 required keys), 91.7% on what Pontix
-> covers, precision 100% (13 of 13 errors and warnings), 89.5% with info
-> findings (17 of 19). Keys from one writer only. Rounds 8 to 10 together:
-> 78.7% recall (37 of 47), 100% precision on errors and warnings (42 of
-> 42), over three Pontix commits.
+> **Corrected on 28 December 2026.** Two mistakes made the older rounds
+> look better than they were. `PTX-M003` said that old migration scripts
+> "never run again"; Odoo does run them where the installed version is
+> older than their folder. Seven verdicts of rounds 2 to 9 went from right
+> to wrong, and five keys that asked to remove such folders were struck.
+> And one finding of round 10 that the second judge had marked unsure was
+> counted as right. This page used to say 100% (42 of 42) for the errors and
+> warnings of rounds 8 to 10; it is 95.2% (40 of 42).
 
 **Read this before quoting any number below.**
 
 - **These rounds trained Pontix.** Rounds 1 to 7 were run while Pontix was
   built, and every miss that was a Pontix bug was fixed. That is why no
   miss below is a bug, and why recall here is higher than it will be on
-  modules Pontix has never seen. The figures to quote will come from
-  rounds 8 and later, drawn at random and kept out of development until
-  their results are recorded.
-- **The keys come from the people who build Pontix.** A second writer has
-  not keyed any module yet; only a sample of findings was judged twice.
+  modules Pontix has never seen.
+- **This is an internal evaluation.** Pontix Labs, the maker of Pontix, wrote
+  the keys and judged the findings; no outside party has checked them. Two
+  modules of round 11 have keys from two writers, and a second judge
+  reviewed every finding of rounds 8 to 10 and the 14 of round 11 that
+  matched no key.
 - **The modules were chosen by hand**, not drawn, for rounds 1 to 7.
-- **29 modules is a small set.** The intervals next to each rate say how
+- **The sets are small.** The intervals next to each rate say how
   much it could move; they are wide.
-- **OCA modules only, one upgrade step (18.0 to 19.0).** Client modules,
-  and other versions, may behave differently.
-- **Precision was judged by the builders**, checked by a second person on
+- **Public modules only, one upgrade step (18.0 to 19.0).** Modules written
+  for one client, and other versions, may behave differently.
+- **Precision of rounds 1 to 7 rests on one judge**, checked by a second on
   40 of 180 findings only.
 
 ## Contents
@@ -98,7 +103,8 @@ recall of required changes is not mixed with warnings.
 ## Dataset
 
 The dataset is made of OCA modules that OCA has already ported from 18.0
-to 19.0, so that the 19.0 branch shows what the port needed.
+to 19.0, so that the 19.0 branch shows what the port needed. Round 11 does
+the same with modules companies publish themselves.
 
 **Selection.** Modules are drawn at random from the list of modules that
 have a merged 19.0 port, with a recorded seed, in rounds of three to five
@@ -115,14 +121,16 @@ replacement recorded, only when:
 
 Only public code is used: no client module is part of the dataset.
 
+Rounds 1 to 7:
+
 | Item | Value |
 | --- | --- |
 | Odoo source | 18.0 at `e297035c02d9`, 19.0 at `b558aea35c34` |
-| OCA repositories | branches `18.0` and `19.0` of the 20 repositories the rounds use; commits to be listed in `validation/modules.csv` |
+| OCA repositories | branches `18.0` and `19.0` of the 20 repositories the rounds use; the commits in `validation/modules.csv` are those the regression suite pins, since the rounds did not record theirs |
 | Pontix | `1d7186a` |
 | Rounds | 7 |
 | Modules | 29 |
-| Keys | 148: 128 required, 20 for warnings (14 deprecated calls, 5 old migration folders, 1 behavior to review); 1 struck |
+| Keys | 143: 128 required, 15 for warnings (14 deprecated calls, 1 behavior to review); 6 struck |
 | Replaced modules | 0 |
 
 Rounds 1 to 7 were chosen by hand, before the seeded draw described
@@ -180,7 +188,7 @@ Each judgment records its reason in one line.
 
 ## Bias and independent keys
 
-The keys are written by the people who build Pontix, who know what it
+The keys are written by those who build Pontix, who know what it
 checks. To measure and limit that:
 
 - **Second writer.** At least a fifth of the modules, and at least one
@@ -227,6 +235,7 @@ there, while the module keeps its 18.0 logic.
 | --- | --- |
 | Recall | caught required keys / required keys |
 | Recall, covered only | caught required keys / (required keys − missed, not covered) |
+| Recall, without `PTX-M002` | the same as recall, without the keys for the manifest version |
 | Deprecation recall | caught deprecated keys / deprecated keys |
 | Precision, errors and warnings | right errors and warnings / errors and warnings |
 | Precision, all | right findings / findings, info included |
@@ -246,8 +255,8 @@ pool was looked at while Pontix was built. These are the figures to quote.
 ### Round 8
 
 - **Pontix** `a1a7c67`, 8 December 2026. Odoo 18.0 `e297035c02d9`,
-  19.0 `b558aea35c34`; the OCA commits are in the lab's
-  `validation/putaran-8/commits.csv`.
+  19.0 `b558aea35c34`; the OCA commits are
+  in `validation/modules.csv`.
 - **Pool.** 286 OCA modules with a 19.0 port (a manifest in the 18.0 and
   19.0 branches, installable, version 19.0), from 23 repositories outside
   the corpus used to test Pontix during development, without the modules
@@ -299,8 +308,8 @@ One finding was right but not in the keys: `PTX-P403` (info) on
 ### Round 9
 
 - **Pontix** `dac5a90`, 8 December 2026. Odoo 18.0 `e297035c02d9`,
-  19.0 `b558aea35c34`; the OCA commits are in the lab's
-  `validation/putaran-9/commits.csv`.
+  19.0 `b558aea35c34`; the OCA commits are
+  in `validation/modules.csv`.
 - **Pool.** The pool of round 8 without its 5 drawn modules and without
   `product_secondary_unit`, which earlier results named: 280 modules.
 - **Draw.** Seed `00012502`, chosen by the second person, one module from
@@ -316,15 +325,16 @@ One finding was right but not in the keys: `PTX-P403` (info) on
   second person: 16 of 17 agreed. The second person marked one unsure:
   the `PTX-P403` (info) on `product.template._get_combination_info`,
   which repeats an override that `PTX-P402` already reports as an error.
-  It is counted as not right below.
+  It is counted as not right below. Both had judged the `PTX-M003` right;
+  it is wrong (corrected on 28 December 2026).
 
 | Metric | Round 9 |
 | --- | --- |
 | Recall | 85.7% (12 of 14; 95% CI 60.1%–96.0%) |
 | Recall, covered only | 92.3% (12 of 13; 66.7%–98.6%) |
 | Deprecation recall | no deprecation keys |
-| Precision, errors and warnings | 100% (13 of 13; 77.2%–100%) |
-| Precision, all | 94.1% (16 of 17; 73.0%–99.0%) |
+| Precision, errors and warnings | 92.3% (12 of 13; 66.7%–98.6%) |
+| Precision, all | 88.2% (15 of 17; 65.7%–96.7%) |
 | Negative controls | 5 of 5 not reported (one of them only because its file was not read, see below) |
 | Key agreement | not measured (one writer) |
 
@@ -339,14 +349,17 @@ One key was found with another severity: `project.group_project_rating`
 in `groups=` is reported as an error (`PTX-R601`), while 19.0 only logs a
 warning and hides the fields from every user.
 
-Right but not in the keys: `PTX-M003` on `migrations/18.0.1.0.1`, and
-three `PTX-P403` (info) on overrides whose core body changed.
+Wrong finding: `PTX-M003` on `migrations/18.0.1.0.1`, whose scripts still
+run on a database that has an older version of the module.
+
+Right but not in the keys: three `PTX-P403` (info) on overrides whose core
+body changed.
 
 ### Round 10
 
 - **Pontix** `93c3037`, 9 December 2026, rebuilt from a clean clone of
-  that commit. Odoo 18.0 `e297035c02d9`, 19.0 `b558aea35c34`; the OCA
-  commits are in the lab's `validation/putaran-10/commits.csv`.
+  that commit. Odoo 18.0 `e297035c02d9`, 19.0 `b558aea35c34`; the OCA commits are
+  in `validation/modules.csv`.
 - **Pool.** The pool of round 8 without the 17 modules of
   `dikecualikan.json` (the exclusions of round 9, its 5 drawn modules,
   and the modules named while batches 52 and 53 were reviewed): 269
@@ -361,7 +374,9 @@ three `PTX-P403` (info) on overrides whose core body changed.
   it. 16 keys: 6 required, 5 required in tests, 1 data constraint
   (`_sql_constraints`), 3 behavior (2 of them in tests), 1 deprecation;
   5 negative controls. No second writer.
-- **Judging.** All 19 findings were judged by the second person. Three
+- **Judging.** All 19 findings were judged by the second person. One stays
+  unsure and counts as not right: the `PTX-X305` on `string`, which names
+  the same `<group>` as the one on `expand`. Three
   verdicts were changed, with the second person's agreement, after
   checking the Odoo source and the OCA port: `PTX-A102` on `read_group`
   from unsure to right (the port moves to `_read_group`), and the two
@@ -372,8 +387,8 @@ three `PTX-P403` (info) on overrides whose core body changed.
 | Recall | 73.3% (11 of 15; 95% CI 48.0%–89.1%) |
 | Recall, covered only | 91.7% (11 of 12; 64.6%–98.5%) |
 | Deprecation recall | 100% (1 of 1; 20.7%–100%) |
-| Precision, errors and warnings | 100% (13 of 13; 77.2%–100%) |
-| Precision, all | 89.5% (17 of 19; 68.6%–97.1%) |
+| Precision, errors and warnings | 92.3% (12 of 13; 66.7%–98.6%) |
+| Precision, all | 84.2% (16 of 19; 62.4%–94.5%) |
 | Negative controls | 5 of 5 not reported |
 | Key agreement | not measured (one writer) |
 
@@ -401,7 +416,85 @@ the port deletes the value.
 Right but not in the keys: four `PTX-P403` (info) on overrides whose
 core body changed.
 
+### Round 11
+
+The first round on modules from outside OCA: each comes from another
+company that publishes its Odoo modules.
+
+- **Pontix** `bd690d3`, 28 December 2026. Odoo 18.0 `ca60c00be375`, 19.0
+  `aa255c890a23`; the companies' commits are in `validation/modules.csv`.
+- **Pool.** 1,014 modules of 12 companies: public, under an open source
+  licence, with a 19.0 port that changes more than the manifest, and with
+  public dependencies. During development Pontix ran over these
+  repositories as a whole, to look for crashes and false alarms; modules
+  whose findings or code were read then were left out.
+- **Draw.** Seed `11001100`, chosen by the second person after the hashes of
+  the pool and the script were recorded: one module from each of 10
+  companies.
+- **Keys.** Written before Pontix ran on these modules, with their SHA-256
+  recorded first. 52 keys: 33 required, 3 required for data, 8 required in
+  tests, 4 behavior, 4 deprecations; 21 negative controls.
+- **Second writer.** The second person wrote keys for `om_hospital` and
+  `openeducat_fees` without seeing the first ones, helped by a sandbox: it
+  takes the 19.0 port, puts one change back to 18.0, installs the module in
+  Odoo 19 and shows what breaks. The first writer built the sandbox, after
+  its own keys were fixed. Both named the same 10 causes (10 of 10), and
+  differed on the kind or severity of three. Both also missed three about
+  demo data in tests, two of them in these modules; they were added when the
+  lists were merged, before Pontix ran. Without them, recall is 75.6% (34 of
+  45).
+- **Judging.** 47 of the 61 findings matched a key. The other 14 were judged
+  by both, apart: they agreed on 10. The four differences were settled in
+  the Odoo source, two of them also by running Odoo 19. In three the second
+  person was right; the fourth, right but double for one and unsure for the
+  other, counts as wrong. The second person judged from the sandbox and the
+  module's code, not from the Odoo source; the first checked the claims that
+  change a number there.
+
+| Metric | Round 11 |
+| --- | --- |
+| Recall | 75.0% (36 of 48; 95% CI 61.2%–85.1%) |
+| Recall, covered only | 100% (36 of 36; 90.4%–100%) |
+| Recall, without `PTX-M002` | 68.4% (26 of 38; 52.5%–80.9%) |
+| Deprecation recall | 75.0% (3 of 4; 30.1%–95.4%) |
+| Precision, errors and warnings | 92.2% (47 of 51; 81.5%–96.9%) |
+| Precision, all | 91.8% (56 of 61; 82.2%–96.4%) |
+| Negative controls | 21 of 21 not reported |
+| Key agreement | 100% (10 of 10; 72.2%–100%), on 2 modules |
+
+Missed keys, all outside what Pontix covered at `bd690d3`:
+
+| Module | Key | Why |
+| --- | --- | --- |
+| `om_hospital`, `rma` | An action sets `target` to `inline`, which 19.0 no longer accepts: install fails | Removed selection keys were not checked. Covered since by `PTX-F208` |
+| `session_redis` | Five keys on how `odoo.http` keeps sessions and what became of `lazy_property` | Framework classes other than models are not read; behavior |
+| `openeducat_fees`, `rma` | A product may have no category in 19.0, and the code counts on one | A required field that became optional is not checked |
+| `openeducat_fees` | A test expects `search([])` to find demo records | Depends on database content, not on a name that is gone |
+| `rma` | `stock.move.name` is gone, read from a method parameter | Pontix cannot tell the parameter's model |
+| `rma` | `stock.move.group_id` is gone, read as a key of a values dictionary | Keys read from such dictionaries are not checked |
+| `ow_mail` (deprecated) | Routes with `type="json"`, now `jsonrpc` | The route type was not checked. Covered since by `PTX-A102` |
+
+Wrong findings:
+
+| Module | Finding | Why |
+| --- | --- | --- |
+| `ow_mail`, `rma` | `PTX-M003`: old migration scripts "never run again" | They do where the installed version is older than the folder. Now an info that says so |
+| `ow_mail` | `PTX-A101` on `_transient_max_hours` | Still there for transient models, where it is read. Fixed since |
+| `rma` | `PTX-F201` on a path through `move_ids_without_package` | Repeats the XPath that `PTX-X301` reports just above it. Fixed since |
+| `rma` | `PTX-P403` (info) on `stock.warehouse.write` | Core only tidied the method up; it does the same |
+
+One finding was right with wrong places: `PTX-A102` on `self._context` in
+`rma` pointed at 9 lines, 7 of which only read a local copy. Fixed since.
+One severity differs from the key: `uom_po_id` in demo data, an error for
+Pontix, a warning in the key.
+
+Right but not in the keys: nine `PTX-P403` (info). One of them pointed at a
+change every key had missed: in 19.0, linking a contact to a company
+without an address fills in the company's address.
+
 ## Results
+
+Rounds 1 to 7, which were also used to improve Pontix.
 
 ### Per module
 
@@ -411,27 +504,27 @@ core body changed.
 | 1 | account_check_deposit | account-financial-tools | 2 | 2 | 0 | 0 | 0 | 0 | no |
 | 1 | mrp_lot_number_propagation | manufacture | 9 | 9 | 0 | 0 | 0 | 0 | no |
 | 2 | pos_edit_order_line | pos | 4 | 3 | 0 | 1 | 0 | 0 | planned |
-| 2 | product_contract | contract | 8 | 6 | 0 | 2 | 1 | 0 | no |
+| 2 | product_contract | contract | 8 | 6 | 0 | 2 | 0 | 1 | no |
 | 2 | pos_partner_birthdate | pos | 3 | 2 | 0 | 1 | 0 | 0 | no |
 | 3 | project_key | project | 4 | 4 | 0 | 0 | 0 | 0 | no |
 | 3 | crm_phonecall | crm | 6 | 6 | 0 | 0 | 1 | 0 | no |
 | 3 | stock_move_location | stock-logistics-warehouse | 8 | 8 | 0 | 0 | 0 | 0 | planned |
-| 4 | account_payment_order | bank-payment | 10 | 10 | 0 | 0 | 0 | 0 | no |
+| 4 | account_payment_order | bank-payment | 9 | 9 | 0 | 0 | 0 | 1 | no |
 | 4 | website_sale_product_minimal_price | e-commerce | 6 | 5 | 0 | 1 | 0 | 0 | planned |
 | 4 | quality_control_oca | manufacture | 7 | 7 | 0 | 0 | 0 | 0 | no |
 | 4 | crm_claim | crm | 3 | 3 | 0 | 0 | 0 | 0 | no |
 | 4 | product_set | product-attribute | 5 | 5 | 0 | 0 | 1 | 0 | no |
-| 5 | account_asset_management | account-financial-tools | 7 | 5 | 0 | 2 | 0 | 0 | no |
+| 5 | account_asset_management | account-financial-tools | 6 | 4 | 0 | 2 | 0 | 1 | no |
 | 5 | website_form_require_legal | website | 4 | 4 | 0 | 0 | 0 | 0 | planned |
-| 5 | mrp_multi_level | manufacture | 8 | 8 | 0 | 0 | 1 | 0 | no |
+| 5 | mrp_multi_level | manufacture | 7 | 7 | 0 | 0 | 1 | 1 | no |
 | 5 | contract_line_successor | contract | 1 | 1 | 0 | 0 | 0 | 0 | no |
 | 5 | pos_product_display_default_code | pos | 4 | 3 | 0 | 1 | 0 | 0 | no |
 | 6 | account_banking_mandate | bank-payment | 5 | 5 | 0 | 0 | 0 | 0 | no |
 | 6 | report_csv | reporting-engine | 3 | 2 | 0 | 1 | 0 | 0 | no |
 | 6 | mis_builder_budget | mis-builder | 3 | 3 | 0 | 0 | 0 | 0 | planned |
 | 6 | crm_lead_to_task | crm | 1 | 1 | 0 | 0 | 0 | 0 | no |
-| 6 | stock_secondary_unit | stock-logistics-warehouse | 8 | 7 | 0 | 1 | 2 | 0 | no |
-| 7 | account_move_name_sequence | account-financial-tools | 5 | 5 | 0 | 0 | 1 | 0 | no |
+| 6 | stock_secondary_unit | stock-logistics-warehouse | 7 | 6 | 0 | 1 | 2 | 1 | no |
+| 7 | account_move_name_sequence | account-financial-tools | 4 | 4 | 0 | 0 | 1 | 1 | no |
 | 7 | account_payment_return | account-payment | 3 | 3 | 0 | 0 | 0 | 0 | no |
 | 7 | account_tax_balance | account-financial-reporting | 5 | 5 | 0 | 0 | 1 | 0 | planned |
 | 7 | purchase_sale_inter_company | multi-company | 8 | 7 | 0 | 1 | 0 | 0 | no |
@@ -443,13 +536,12 @@ core body changed.
 | --- | --- | --- | --- |
 | Recall | 90.6% | 84.3% to 94.6% | 116 of 128 required keys |
 | Recall, covered only | 100% | 96.8% to 100% | 116 of 116: all 12 misses are outside what Pontix covers |
-| Deprecation recall | 100% | 83.9% to 100% | 20 of 20 keys for warnings |
-| Precision, errors and warnings | 100% | 97.9% to 100% | 180 of 180 findings right |
-| Precision, all | 100% | 98.4% to 100% | 237 of 237 findings right (57 info) |
-| Key agreement | `TODO` | | second writer not done yet |
+| Deprecation recall | 100% | 79.6% to 100% | 15 of 15 keys for warnings |
+| Precision, errors and warnings | 96.7% | 92.9% to 98.5% | 174 of 180 findings right |
+| Precision, all | 97.5% | 94.6% to 98.8% | 231 of 237 findings right (57 info) |
 
-Of the 180 errors and warnings, 25 are right but not required (deprecated
-calls, old migration folders, behavior to review), and 13 are right but
+Of the 180 errors and warnings, 19 are right but not required (deprecated
+calls, behavior to review), and 12 are right but
 were in no key: the keys missed them (see [Results per module](#per-module)).
 
 A second person judged a random sample of 40 of the 180 findings (seed
@@ -457,7 +549,8 @@ A second person judged a random sample of 40 of the 180 findings (seed
 38 of 40 agreed at first (95%, 83.5% to 98.6%). The two differences came
 from comparing line numbers with the 19.0 port, where code moves; checked
 against the change itself, both findings were right, and both judges
-agreed on 40 of 40.
+agreed on 40 of 40. Two of the 40 are `PTX-M003` findings that both judged
+right and that are wrong: two judges who agree can both be mistaken.
 
 ### Per PTX code
 
@@ -473,7 +566,7 @@ agreed on 40 of 40.
 | PTX-A101 | 8 | 0 |
 | PTX-X301 | 8 | 0 |
 | PTX-M102 | 7 | 0 |
-| PTX-M003 | 6 | 0 |
+| PTX-M003 | 6 | 6 |
 | PTX-M101 | 4 | 0 |
 | PTX-J101 | 4 | 0 |
 | PTX-M001 | 3 | 0 |
@@ -482,6 +575,52 @@ agreed on 40 of 40.
 
 Keys per code are not counted yet: the keys were written per change, and
 some name no single code.
+
+### What each code rests on
+
+Findings judged right, info included, of all judged findings of that code.
+Only the blind column shows how a code does on modules Pontix had not seen,
+and most of its counts are too small to say much.
+
+| Code | Blind rounds 8 to 11 | Rounds 1 to 7 |
+| --- | --- | --- |
+| PTX-A101 | 1 of 2 | 8 of 8 |
+| PTX-A102 | 7 of 7 | 18 of 18 |
+| PTX-A103 | - | 1 of 1 |
+| PTX-A104 | - | 1 of 1 |
+| PTX-D904 | 1 of 1 | - |
+| PTX-F201 | 8 of 9 | 25 of 25 |
+| PTX-F202 | 9 of 9 | 27 of 27 |
+| PTX-J101 | 1 of 1 | 4 of 4 |
+| PTX-J102 | 1 of 1 | - |
+| PTX-J202 | 3 of 3 | 2 of 2 |
+| PTX-J301 | - | 1 of 1 |
+| PTX-M001 | - | 3 of 3 |
+| PTX-M002 | 25 of 25 | 29 of 29 |
+| PTX-M003 | 0 of 3 | 0 of 6 |
+| PTX-M007 | 1 of 1 | 1 of 1 |
+| PTX-M101 | - | 4 of 4 |
+| PTX-M102 | 4 of 4 | 7 of 7 |
+| PTX-M104 | 10 of 10 | 8 of 8 |
+| PTX-P401 | - | 2 of 2 |
+| PTX-P402 | 1 of 1 | 6 of 6 |
+| PTX-P403 | 17 of 19 | 54 of 54 |
+| PTX-R601 | 1 of 3 | 12 of 12 |
+| PTX-T802 | 7 of 7 | 10 of 10 |
+| PTX-X301 | 3 of 3 | 8 of 8 |
+| PTX-X305 | 4 of 5 | - |
+
+Never judged in a round (24 of 49): `PTX-A105`, `PTX-A106`, `PTX-A107`,
+`PTX-D901`, `PTX-D902`, `PTX-D903`, `PTX-D905`, `PTX-F203`, `PTX-F205`,
+`PTX-F206`, `PTX-F207`, `PTX-F208`, `PTX-J201`, `PTX-J203`, `PTX-J302`,
+`PTX-J401`, `PTX-J402`, `PTX-M004`, `PTX-M005`, `PTX-M006`, `PTX-M103`,
+`PTX-P404`, `PTX-R602`, `PTX-X306`.
+These rest on their own tests, the Odoo source, and runs on many modules
+without keys.
+
+A `PTX-P403` was judged right in rounds 1 to 10 when the core code had
+changed, not only when it does something else. Round 11 asked for the
+second, and one of its ten failed; the older ones were not judged again.
 
 ## False negatives
 
@@ -510,18 +649,21 @@ this table shows none (see [Threats to validity](#threats-to-validity)).
 
 Every finding judged wrong, with its cause.
 
-No finding of rounds 1 to 7 was judged wrong; blind round 10 has two,
-listed in [Round 10](#round-10). Six findings of `crm_timesheet` (models,
-fields and methods of `project_timesheet_time_control`) are right for the
-module as written but follow from one renamed dependency: they go away
-once `depends` names `hr_timesheet_time_control`, which `PTX-M001`
-suggests.
+In rounds 1 to 7, the six `PTX-M003` findings: they said that the scripts of
+old migration folders never run again, which is not so for a database with
+an older version of the module. The blind rounds list theirs under [Round
+9](#round-9), [Round 10](#round-10) and [Round 11](#round-11). Six findings
+of `crm_timesheet` (models, fields and methods of
+`project_timesheet_time_control`) are right for the module as written but
+follow from one renamed dependency: they go away once `depends` names
+`hr_timesheet_time_control`, which `PTX-M001` suggests.
 
 ## Struck keys
 
 | Module | Key | Why struck |
 | --- | --- | --- |
 | crm_timesheet | Override of `_compute_partner_id` dropped in the port | The core method is the same in 18.0 and 19.0: OCA dropped it by choice. |
+| account_payment_order, account_asset_management, mrp_multi_level, stock_secondary_unit, account_move_name_sequence | Remove the `migrations/18.0.*` folders (5 keys) | Odoo still runs those scripts where the installed version is older than the folder. Struck on 28 December 2026. |
 
 ## Across many modules
 
@@ -571,25 +713,34 @@ working set on Windows.
 
 ## Reproduce
 
-The keys and judgments are kept as files next to this page, so that the
-numbers can be checked and produced again:
+The files behind the numbers are in [`validation/`](validation):
 
 | File | Content |
 | --- | --- |
-| `validation/modules.csv` | Round, module, repository, commits, seed, writer(s), replaced modules and why. |
-| `validation/keys.csv` | Module, key id, file, cause, evidence in the Odoo source, kind (required, deprecated), expected PTX code, writer, written at, struck and why. |
-| `validation/judgments.csv` | Module, key id or finding, judgment, reason, Pontix commit. |
-| `validation/sample.csv` | The corpus sample: seed, finding, judgment, reason. |
+| `modules.csv` | Round, module, repository, commits, seed and Pontix commit. |
+| `keys.csv` | The 102 keys of rounds 8 to 11: place, change, evidence in the Odoo source, kind, expected code, result and why. |
+| `controls.csv` | The 35 negative controls of rounds 8 to 11. |
+| `findings.csv` | All 351 findings judged in rounds 1 to 11: verdict, what the second judge first said, and why. |
+| `count.py` | Counts every rate of rounds 8 to 11, and the table per code, from these files. |
 
-`TODO`: the commands that fetch the commits listed above, run Pontix on
-each round and count the results.
+```sh
+python3 docs/validation/count.py
+```
+
+The files were translated to English for this page. Those of round 11 hold
+places, findings and keys only; the companies' code stays in their
+repositories. The keys of rounds 1 to
+7 are not published: those rounds trained Pontix, and their figures are not
+the ones to quote. `regression/run.sh` fetches the commits of rounds 1 to 10 and
+runs the current Pontix on them; its report differs from the one a round
+judged, since Pontix changed.
 
 ## Threats to validity
 
-- **Who writes the keys.** Mostly the builders of Pontix; measured with
-  the second writer and the agreement rate, not removed. The keys of
-  rounds 1 to 7 missed 13 required or useful changes that Pontix found:
-  keys written by people are incomplete too.
+- **Who writes the keys.** Pontix Labs itself. The second writer and
+  the agreement rate measure that bias, and do not remove it. The keys of
+  rounds 1 to 7 missed 12 required or useful changes that Pontix found:
+  the keys are incomplete too.
 - **The rounds trained Pontix.** Rounds 1 to 7 were run during
   development, and each miss that was a Pontix bug was fixed. Their
   recall is therefore higher than on modules Pontix has never seen.
@@ -597,14 +748,19 @@ each round and count the results.
   their result is recorded, give the figure to quote.
 - **Chosen modules.** Rounds 1 to 7 were picked by hand; the seeded draw
   starts with round 8.
-- **One writer in rounds 8 to 10.** The second writer did not key these
-  rounds, so their keys come from a builder of Pontix only and no key
-  agreement is measured for them. One port written by the second person
+- **One writer for most modules.** The second writer keyed 2 of the 25 blind
+  modules, none in rounds 8 to 10. One port written by the second person
   without Pontix agrees with it, but that module is not blind (see
   [Port by the second writer](#port-by-the-second-writer-not-blind)).
-- **OCA modules are not client modules.** Client code may use patterns
-  OCA code avoids, and the reverse.
-- **OCA's port is taken as the reference.** A port can miss a required
+- **The sandbox sees less than a reader.** It tests only what the port
+  changed: what the port forgot, JavaScript, and errors no test reaches do
+  not show. It was built by the first writer.
+- **Both judges can be wrong.** `PTX-M003` was judged right seven times by
+  one judge or both before a second look at the Odoo source.
+- **Published modules are not client modules.** Round 11 adds modules of
+  companies, but still ones they chose to publish; code written for one
+  client may use patterns these avoid.
+- **The published port is taken as the reference.** A port can miss a required
   change, or make one in an unusual way; keys are checked against the
   Odoo source to limit that, not against OCA alone.
 - **Small numbers.** Rates come with their intervals and counts; a
@@ -620,8 +776,9 @@ each round and count the results.
 
 | Date | Pontix commit | Modules | Recall | Precision (errors and warnings) | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-07 | `1d7186a` | 29 | 90.6% (116 of 128) | 100% (180 of 180) | First run of this protocol; rounds 1 to 7, also used during development. |
+| 2026-12-07 | `1d7186a` | 29 | 90.6% (116 of 128) | 96.7% (174 of 180) | First run of this protocol; rounds 1 to 7, also used during development. |
 | 2026-12-08 | `a1a7c67` | 5 | 77.8% (14 of 18) | 100% (16 of 16) | Blind round 8, drawn with seed 20261208; keys from one writer. |
-| 2026-12-09 | `dac5a90` | 5 | 85.7% (12 of 14) | 100% (13 of 13) | Blind round 9, drawn with seed 00012502; keys from one writer. |
-| 2026-12-09 | `93c3037` | 5 | 73.3% (11 of 15) | 100% (13 of 13) | Blind round 10, drawn with seed 00010106; keys from one writer. |
+| 2026-12-09 | `dac5a90` | 5 | 85.7% (12 of 14) | 92.3% (12 of 13) | Blind round 9, drawn with seed 00012502; keys from one writer. |
+| 2026-12-09 | `93c3037` | 5 | 73.3% (11 of 15) | 92.3% (12 of 13) | Blind round 10, drawn with seed 00010106; keys from one writer. |
 | 2026-12-10 | `93c3037` | 1 | 100% (10 of 10) | 100% (11 of 11) | Port written by the second writer without Pontix; not blind, not counted. |
+| 2026-12-28 | `bd690d3` | 10 | 75.0% (36 of 48) | 92.2% (47 of 51) | Blind round 11, drawn with seed 11001100; modules of 10 companies, two of them with keys from two writers. Older precision figures corrected the same day. |
