@@ -213,8 +213,14 @@ pub struct MethodDef {
     pub signals_unsupported: bool,
     /// For a `create` under `@api.model`: where its body first uses its
     /// argument as one dictionary (`vals.get(...)`, `vals["name"]`), which
-    /// fails on the list later versions pass it.
+    /// fails on the list later versions pass it. Also where it hands it to a
+    /// method of the same class that does.
     pub single_vals: Option<Location>,
+    /// For a `create` under `@api.model`: what it reads of the records
+    /// `super().create(vals)` gives it, as attribute paths
+    /// (`record.partner_id.name`), with where. Later versions may give it
+    /// several records at once.
+    pub created_reads: Vec<(Vec<String>, Location)>,
     /// The records every `return` of the method gives, when they are of one
     /// kind and certain; [`CodeRoot::Own`] stands for the records the method
     /// is called on. `return`, `return None` and `return False` do not

@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use pontix_core::ApiDecorator;
 use ruff_python_ast::comparable::{ComparableExpr, ComparableStmt};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
-use ruff_python_ast::{BoolOp, CmpOp, Expr, Stmt, StmtFunctionDef};
+use ruff_python_ast::{BoolOp, CmpOp, Expr, Stmt, StmtClassDef, StmtFunctionDef};
 use ruff_text_size::{Ranged, TextSize};
 
 /// Parameter names in declaration order, without the receiver (`self` or
@@ -221,30 +221,40 @@ fn api_name(expr: &Expr) -> Option<&str> {
     from_api.then_some(attribute.attr.as_str())
 }
 
-/// For a `create` under `@api.model`, where its body first uses its argument
-/// as one dictionary. `None` when it only hands the argument on, which works
-/// with a list too, or tests its type.
-pub(super) fn single_vals(def: &StmtFunctionDef) -> Option<TextSize> {
+/// What a `create` under `@api.model` does as if it made one record.
+#[derive(Default)]
+pub(super) struct SingleCreate {
+    /// Where it first uses its argument as one dictionary, or hands it to a
+    /// method of its class that does.
+    pub(super) vals: Option<TextSize>,
+    /// The attribute paths it reads of what `super().create(vals)` returns.
+    pub(super) reads: Vec<(Vec<String>, TextSize)>,
+}
+
+/// Reads what a `create` under `@api.model` of `class` does as if it made
+/// one record. Nothing when it only hands its argument on, which works with
+/// a list too, or tests how many it got.
+pub(super) fn single_create(def: &StmtFunctionDef, class: &StmtClassDef) -> SingleCreate {
     if def.name.as_str() != "create"
         || !def
             .decorator_list
             .iter()
             .any(|decorator| api_name(&decorator.expression) == Some("model"))
     {
-        return None;
+        return SingleCreate::default();
     }
-    let name = params(def)
-        .into_iter()
-        .next()
-        .filter(|name| !name.starts_with('*'))?;
-    let mut finder = SingleVals {
-        name,
-        rebound: false,
-        tested: false,
-        found: None,
+    let Some(name) = params(def).into_iter().next() else {
+        return SingleCreate::default();
     };
+    let mut finder = SingleVals::new(name, Some(class));
     finder.visit_body(&def.body);
-    finder.found.filter(|_| !finder.tested)
+    if finder.tested {
+        return SingleCreate::default();
+    }
+    SingleCreate {
+        vals: finder.found,
+        reads: finder.reads,
+    }
 }
 
 /// Methods a dictionary has and a list does not.
@@ -258,16 +268,102 @@ const DICT_METHODS: [&str; 7] = [
     "values",
 ];
 
-struct SingleVals {
+struct SingleVals<'c> {
     name: String,
+    /// The class whose methods the argument is followed into, one step far.
+    class: Option<&'c StmtClassDef>,
     /// The name was given another value: later uses say nothing.
     rebound: bool,
-    /// The method tests the argument's type: it may handle both.
+    /// The method tests the argument's type, or how many there are: it may
+    /// handle both.
     tested: bool,
     found: Option<TextSize>,
+    /// The name that holds what `super().create(vals)` returned.
+    created: Option<String>,
+    reads: Vec<(Vec<String>, TextSize)>,
 }
 
-impl SingleVals {
+impl<'c> SingleVals<'c> {
+    fn new(name: String, class: Option<&'c StmtClassDef>) -> Self {
+        Self {
+            name,
+            class,
+            rebound: false,
+            tested: false,
+            found: None,
+            created: None,
+            reads: Vec::new(),
+        }
+    }
+
+    fn is_created(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::Name(name) if self.created.as_deref() == Some(name.id.as_str()))
+    }
+
+    /// `super().create(vals)`
+    fn creates(&self, value: &Expr) -> bool {
+        let Expr::Call(call) = value else {
+            return false;
+        };
+        let Expr::Attribute(create) = &*call.func else {
+            return false;
+        };
+        create.attr.as_str() == "create"
+            && matches!(&*create.value, Expr::Call(receiver)
+                if matches!(&*receiver.func, Expr::Name(name) if name.id.as_str() == "super"))
+            && call
+                .arguments
+                .args
+                .first()
+                .is_some_and(|arg| self.is_param(arg))
+            && !self.rebound
+    }
+
+    /// `self._check(vals)`, where the class's `_check` uses that argument as
+    /// one dictionary.
+    fn hands_to_dict_user(&self, expr: &Expr) -> bool {
+        let (Some(class), Expr::Call(call)) = (self.class, expr) else {
+            return false;
+        };
+        let Expr::Attribute(called) = &*call.func else {
+            return false;
+        };
+        if !matches!(&*called.value, Expr::Name(name) if name.id.as_str() == "self") {
+            return false;
+        }
+        let Some(def) = class.body.iter().rev().find_map(|stmt| match stmt {
+            Stmt::FunctionDef(def) if def.name.as_str() == called.attr.as_str() => Some(def),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let arguments = &call.arguments;
+        let name = match arguments.args.iter().position(|arg| self.is_param(arg)) {
+            Some(index) => params(def).into_iter().nth(index),
+            None => (arguments.keywords.iter())
+                .find(|keyword| self.is_param(&keyword.value))
+                .and_then(|keyword| Some(keyword.arg.as_ref()?.as_str().to_string())),
+        };
+        let Some(name) = name else {
+            return false;
+        };
+        let mut finder = SingleVals::new(name, None);
+        finder.visit_body(&def.body);
+        finder.found.is_some() && !finder.tested
+    }
+
+    /// The names from what was created to the end of an attribute path:
+    /// `record.partner_id.name` gives `["partner_id", "name"]`.
+    fn path_of_created(&self, expr: &Expr) -> Option<Vec<String>> {
+        let mut path = Vec::new();
+        let mut expr = expr;
+        while let Expr::Attribute(attribute) = expr {
+            path.push(attribute.attr.as_str().to_string());
+            expr = &attribute.value;
+        }
+        path.reverse();
+        (!path.is_empty() && self.is_created(expr)).then_some(path)
+    }
     fn is_param(&self, expr: &Expr) -> bool {
         matches!(expr, Expr::Name(name) if name.id.as_str() == self.name)
     }
@@ -329,7 +425,7 @@ impl SingleVals {
     }
 }
 
-impl<'a> Visitor<'a> for SingleVals {
+impl<'a> Visitor<'a> for SingleVals<'_> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         match stmt {
             // A nested function runs later, with parameters of its own.
@@ -337,6 +433,12 @@ impl<'a> Visitor<'a> for SingleVals {
             Stmt::Assign(assign)
                 if self.keeps_param(&assign.value)
                     && assign.targets.iter().all(|target| self.is_param(target)) => {}
+            Stmt::Assign(assign) if self.creates(&assign.value) => {
+                walk_stmt(self, stmt);
+                if let [Expr::Name(name)] = &assign.targets[..] {
+                    self.created = Some(name.id.as_str().to_string());
+                }
+            }
             _ => walk_stmt(self, stmt),
         }
     }
@@ -344,18 +446,37 @@ impl<'a> Visitor<'a> for SingleVals {
     fn visit_expr(&mut self, expr: &'a Expr) {
         match expr {
             Expr::Lambda(_) => return,
-            Expr::Name(name) if !name.ctx.is_load() && self.is_param(expr) => self.rebound = true,
+            Expr::Name(name) if !name.ctx.is_load() => {
+                self.rebound |= self.is_param(expr);
+                if self.is_created(expr) {
+                    self.created = None;
+                }
+            }
             Expr::Call(call)
                 if matches!(&*call.func, Expr::Name(name) if matches!(name.id.as_str(), "isinstance" | "type"))
-                    && call
-                        .arguments
-                        .args
-                        .first()
-                        .is_some_and(|arg| self.is_param(arg)) =>
+                    && (call.arguments.args.first()).is_some_and(|arg| self.is_param(arg))
+                    || matches!(&*call.func, Expr::Name(name) if name.id.as_str() == "len")
+                        && (call.arguments.args.first())
+                            .is_some_and(|arg| self.is_created(arg)) =>
             {
                 self.tested = true;
             }
-            _ if self.found.is_none() && !self.rebound && self.uses_as_dict(expr) => {
+            Expr::Attribute(attribute) => {
+                // Writing to several records at once works.
+                let read = if attribute.ctx.is_load() {
+                    expr
+                } else {
+                    &attribute.value
+                };
+                if let Some(path) = self.path_of_created(read) {
+                    self.reads.push((path, expr.start()));
+                    return;
+                }
+            }
+            _ if self.found.is_none()
+                && !self.rebound
+                && (self.uses_as_dict(expr) || self.hands_to_dict_user(expr)) =>
+            {
                 self.found = Some(expr.start());
             }
             _ => {}
@@ -557,6 +678,15 @@ mod tests {
     use super::*;
     use ruff_python_parser::parse_module;
 
+    fn class(body: &[&str]) -> StmtClassDef {
+        let source = format!("class Order:\n    pass\n{}", body.join("\n"));
+        let parsed = parse_module(&source).expect("test source must be valid Python");
+        match parsed.into_syntax().body.into_iter().next() {
+            Some(Stmt::ClassDef(class)) => class,
+            other => panic!("expected a class, got {other:?}"),
+        }
+    }
+
     fn method(lines: &[&str]) -> StmtFunctionDef {
         let parsed = parse_module(&lines.join("\n")).expect("test source must be valid Python");
         match parsed.into_syntax().body.into_iter().next() {
@@ -620,7 +750,7 @@ mod tests {
             let mut lines = vec![decorator, "def create(self, vals):"];
             lines.extend(body);
             let source = lines.join("\n");
-            let at = single_vals(&method(&lines))?;
+            let at = single_create(&method(&lines), &class(&[])).vals?;
             Some(source[..at.to_usize()].lines().count() - 2)
         };
         for body in [
@@ -671,7 +801,71 @@ mod tests {
             assert_eq!(line(decorator, &["    vals['name']"]), None);
         }
         let other = method(&["@api.model", "def make(self, vals):", "    vals['name']"]);
-        assert_eq!(single_vals(&other), None);
+        assert_eq!(single_create(&other, &class(&[])).vals, None);
+    }
+
+    #[test]
+    fn a_create_that_hands_its_argument_to_a_method_that_needs_one_dictionary_is_seen() {
+        let seen = |call: &str, helper: &[&str]| {
+            let create = method(&["@api.model", "def create(self, vals):", call]);
+            single_create(&create, &class(helper)).vals.is_some()
+        };
+        let check = [
+            "    def _check(self, kind, vals):",
+            "        if 'name' in vals: pass",
+        ];
+        assert!(seen("    self._check('new', vals)", &check));
+        assert!(seen("    self._check('new', vals=vals)", &check));
+        assert!(seen("    vals = self._check('new', vals)", &check));
+        // Another argument, another object's method, or one that takes both.
+        assert!(!seen("    self._check(vals, {})", &check));
+        assert!(!seen("    self.env['x']._check('new', vals)", &check));
+        assert!(!seen("    self._other('new', vals)", &check));
+        assert!(!seen(
+            "    self._check(vals)",
+            &[
+                "    def _check(self, vals):",
+                "        if isinstance(vals, dict): vals = [vals]",
+                "        return vals['name']",
+            ]
+        ));
+    }
+
+    #[test]
+    fn what_a_create_reads_of_the_records_it_made_is_listed() {
+        let reads = |body: &[&str]| {
+            let mut lines = vec!["@api.model", "def create(self, vals):"];
+            lines.extend(body);
+            let reads = single_create(&method(&lines), &class(&[])).reads;
+            let paths: Vec<String> = reads.iter().map(|(path, _)| path.join(".")).collect();
+            paths.join(" ")
+        };
+        let made = "    res = super().create(vals)";
+        assert_eq!(
+            reads(&[
+                "    res = super(Order, self).create(vals)",
+                "    if res.state == 'new': res.partner_id.count = res.partner_id.id",
+                "    res.name = 'x'",
+            ]),
+            "state partner_id.id partner_id"
+        );
+        // One record each, or by then something else.
+        for body in [
+            &[made, "    for rec in res:", "        rec.name"][..],
+            &[made, "    for res in res:", "        res.name"],
+            &[made, "    if len(res) == 1: res.name"],
+            &[made, "    res[0].name"],
+            &[made, "    res = self.browse(1)", "    res.name"],
+            &["    res = super().create({'name': 'x'})", "    res.name"],
+            &["    res = self.env['x'].create(vals)", "    res.name"],
+            &[
+                "    for vals in vals:",
+                "        res = super().create(vals)",
+                "        res.name",
+            ],
+        ] {
+            assert_eq!(reads(body), "", "{body:?}");
+        }
     }
 
     #[test]

@@ -839,6 +839,16 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 "create of {model} uses {param} as one dictionary, but under @api.model {target} always passes it a list of them: creating a record fails or skips this code. Use @api.model_create_multi and loop over the list."
             ),
         ),
+        Problem::SingleCreated { model, path } => Classified {
+            severity: Some(Severity::Warning),
+            ..plain(
+                PtxCode::A107,
+                format!("{model}.create"),
+                format!(
+                    "create of {model} reads {path} of what super().create() returns as if it were one record, but under @api.model {target} creates several in one call: making two at once, such as two One2many lines, raises \"Expected singleton\". Use @api.model_create_multi and loop over the records."
+                ),
+            )
+        },
         // One finding per module: the fix is one choice for all its tests.
         // The message, naming the records, is written once they are known.
         Problem::DemoRecord { xmlid } => plain(

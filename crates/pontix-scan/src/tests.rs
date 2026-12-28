@@ -56,6 +56,7 @@ fn method(file: &str, name: &str, params: &[&str], fingerprint: u64, line: u32) 
         first_param_compared: Vec::new(),
         signals_unsupported: false,
         single_vals: None,
+        created_reads: Vec::new(),
         returns: None,
         fingerprint,
         location: at(file, line),
@@ -2494,6 +2495,51 @@ fn a_create_written_for_one_dictionary_is_an_error_from_19_on() {
     target.version = OdooVersion::V20;
     let found = report(&scan(&source, &target, &custom, &[])).findings;
     assert!(found.iter().all(|finding| finding.code != PtxCode::A107));
+}
+
+#[test]
+fn a_create_that_reads_what_it_made_as_one_record_is_a_warning() {
+    use pontix_core::PtxCode;
+
+    let file = "custom_sale/models.py";
+    let found = |reads: &[&str]| {
+        let (mut source, mut target) = (source(), target());
+        for addons in [&mut source, &mut target] {
+            let custom = (addons.modules.iter_mut())
+                .find(|module| module.name.as_str() == "custom_sale")
+                .expect("the custom module");
+            custom.models[0].fields.push(field(
+                file,
+                "owner_id",
+                FieldType::Many2one,
+                Some("res.partner"),
+                80,
+            ));
+            let path = |read: &str| read.split('.').map(str::to_string).collect();
+            custom.models[0].methods.push(MethodDef {
+                created_reads: (reads.iter().zip(91..))
+                    .map(|(read, line)| (path(read), at(file, line)))
+                    .collect(),
+                ..method(file, "create", &["vals"], 7, 90)
+            });
+        }
+        report(&scan(
+            &source,
+            &target,
+            &[ModuleName::new("custom_sale")],
+            &[],
+        ))
+        .findings
+        .into_iter()
+        .find(|finding| finding.code == PtxCode::A107)
+    };
+    let finding = found(&["owner_id", "owner_id.name.upper"]).expect("an A107 finding");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(finding.locations, [at(file, 92)]);
+    assert!(finding.message.contains("reads owner_id.name of what"));
+    assert!(found(&["id"]).is_some());
+    // Records may be several, and a name that is no field may be a method.
+    assert!(found(&["owner_id", "owner_id.child", "action_confirm"]).is_none());
 }
 
 #[test]

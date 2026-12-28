@@ -386,6 +386,7 @@ impl Reader<'_> {
                 }
             }
             if let Stmt::FunctionDef(def) = stmt {
+                let created = method::single_create(def, class);
                 model.methods.push(MethodDef {
                     name: def.name.as_str().to_string(),
                     params: method::params(def),
@@ -393,7 +394,10 @@ impl Reader<'_> {
                     super_keywords: method::super_keywords(def),
                     keyword_calls: method::keyword_calls(def),
                     signals_unsupported: method::signals_unsupported(def),
-                    single_vals: method::single_vals(def).map(|at| self.source.location(at)),
+                    single_vals: created.vals.map(|at| self.source.location(at)),
+                    created_reads: (created.reads.into_iter())
+                        .map(|(path, at)| (path, self.source.location(at)))
+                        .collect(),
                     first_param_compared: method::first_param_compared(def)
                         .into_iter()
                         .map(|(literal, at)| (literal, self.source.location(at)))

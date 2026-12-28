@@ -18,7 +18,7 @@ use pontix_index::{Addons, Framework, Installation, Lookup, Module};
 use pontix_parsers::ViewSchema;
 
 use crate::findings::only_renamed;
-use crate::path::{Scope, Walk, lookup, reach, walk};
+use crate::path::{MAGIC_FIELDS, Scope, Walk, lookup, reach, walk};
 
 mod code;
 mod js;
@@ -514,21 +514,65 @@ impl Checker<'_, '_, '_, '_> {
         {
             return;
         }
-        let (Some(at), Some(param)) = (&method.single_vals, method.params.first()) else {
-            return;
+        let (at, problem) = match (&method.single_vals, method.params.first()) {
+            (Some(at), Some(param)) => (
+                at,
+                Problem::SingleCreate {
+                    model: model.clone(),
+                    param: param.clone(),
+                },
+            ),
+            _ => {
+                let read = (method.created_reads.iter())
+                    .find_map(|(path, at)| Some((at, self.value_read(model, path)?)));
+                let Some((at, path)) = read else {
+                    return;
+                };
+                (
+                    at,
+                    Problem::SingleCreated {
+                        model: model.clone(),
+                        path,
+                    },
+                )
+            }
         };
         self.push(
             at,
-            Problem::SingleCreate {
-                model: model.clone(),
-                param: param.clone(),
-            },
+            problem,
             Since::Upgrade,
             Evidence {
                 rule: Some(CREATE_RULE),
                 ..Evidence::default()
             },
         );
+    }
+
+    /// The part of an attribute path that reads a value, which Odoo refuses
+    /// to do on several records (`Field.__get__` calls `ensure_one`).
+    /// `None` when the path stops at records, or at a name that is no field.
+    fn value_read(&self, model: &ModelName, path: &[String]) -> Option<String> {
+        let mut model = model.clone();
+        for (index, name) in path.iter().enumerate() {
+            let view = self.versions.target.models.get(&model)?;
+            let field = lookup(view, &FieldName::new(name.as_str()), self.scope.1);
+            let comodel = match field {
+                Some(field) if field.field_type.is_relational() => {
+                    field.comodel.map(|(comodel, _)| comodel.clone())
+                }
+                Some(_) => None,
+                None => {
+                    let (_, comodel) = MAGIC_FIELDS.iter().find(|(magic, _)| magic == name)?;
+                    comodel.map(ModelName::new)
+                }
+            };
+            match comodel {
+                Some(next) => model = next,
+                None if field.is_some_and(|field| field.field_type.is_relational()) => return None,
+                None => return Some(path[..=index].join(".")),
+            }
+        }
+        None
     }
 
     /// The module's data files and its `env.ref` calls.

@@ -345,9 +345,23 @@ so you can make this change before the upgrade.
 +    return super().create(vals_list)
 ```
 
-`super().create(vals_list)` now returns several records: loop over them too
-where the code after it expects one. Test by creating one record in the form
-and importing two at once.
+`super().create(vals_list)` now returns several records, so loop over them too.
+Reading a value of them all at once raises `Expected singleton`. That is the
+warning form of this code:
+
+```diff
+-    record = super().create(vals)
+-    record.barcode = record.reference.replace("-", "")
+-    return record
++    records = super().create(vals_list)
++    for record in records:
++        record.barcode = record.reference.replace("-", "")
++    return records
+```
+
+Saving one record in the form does not show it. Test with a parent record that
+has two new lines, or call `create` with a list of two. A file import does not
+show it either: Odoo tries again record by record.
 
 ## PTX-J101: A JavaScript module is gone
 

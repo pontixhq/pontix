@@ -404,6 +404,14 @@ pub enum Problem {
         /// The argument, as the method names it.
         param: String,
     },
+    /// A `create` under `@api.model` reads a value of what
+    /// `super().create()` returns, as if that were always one record.
+    SingleCreated {
+        /// The model.
+        model: ModelName,
+        /// What it reads, such as `partner_id.name`.
+        path: String,
+    },
     /// A manifest `assets` entry places or removes relative to a core file
     /// the source has and the target does not: Odoo stops building the
     /// bundle ("not found in bundle").
