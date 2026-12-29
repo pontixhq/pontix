@@ -140,6 +140,10 @@ It also reports what installs but behaves differently, such as values Odoo
 no longer reads and data at risk. Every code is in
 [docs/usage.md](docs/usage.md#ptx-codes).
 
+Pontix found that a migration script in OCA's `product_set` was never run by
+Odoo, so packaging data would be dropped on upgrade. The fix was merged in
+[OCA/product-attribute#2574](https://github.com/OCA/product-attribute/pull/2574).
+
 ## Stability
 
 Pontix is before 1.0. Exit codes (0, 1, 2) stay as they are, and the JSON
