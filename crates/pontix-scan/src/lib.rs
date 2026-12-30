@@ -115,6 +115,8 @@ pub enum ModelUse {
 pub enum PathUse {
     /// `related=` of the field.
     Related(FieldName),
+    /// `domain=` of the field.
+    Domain(FieldName),
     /// `@api.depends` of the method.
     Depends(String),
     /// `@api.onchange` of the method.

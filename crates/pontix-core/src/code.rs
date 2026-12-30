@@ -9,7 +9,7 @@
 //! Framework names are kept the same way: only through an import of an
 //! `odoo` module that the file itself makes.
 
-use crate::symbol::{Location, ModelName};
+use crate::symbol::{FieldName, Location, ModelName};
 
 /// Where a reference starts.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -18,6 +18,8 @@ pub enum CodeRoot {
     Own,
     /// `env["model"]`, with the model name written as a literal.
     Model(ModelName),
+    /// The comodel of the field, from the `domain=` of its definition.
+    Comodel(Box<(ModelName, FieldName)>),
     /// `env.ref("module.xmlid")`: the record with that external id.
     Xmlid(String),
     /// A name of the Odoo framework, written in full, such as

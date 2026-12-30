@@ -529,7 +529,8 @@ impl Reader<'_> {
         if self.read_code
             && let Some(comodel) = &comodel
         {
-            let domain = code::field_domain(&self.source, value, comodel);
+            let field = FieldName::new(name);
+            let domain = code::field_domain(&self.source, value, &field, comodel);
             self.out.code_refs.extend(domain);
         }
         Some(FieldDef {
@@ -1442,9 +1443,13 @@ mod tests {
             .code_refs
             .iter()
             .map(|r| match &r.root {
-                pontix_core::CodeRoot::Model(model) => {
-                    format!("{model}:{} {}", r.path.join("."), r.location.line)
-                }
+                pontix_core::CodeRoot::Comodel(field) => format!(
+                    "{} {}:{} {}",
+                    field.1,
+                    field.0,
+                    r.path.join("."),
+                    r.location.line
+                ),
                 other => format!("{other:?}"),
             })
             .collect();
@@ -1452,9 +1457,9 @@ mod tests {
         assert_eq!(
             refs,
             [
-                "account.account:deprecated 5",
-                "account.account:company_id.name 5",
-                "uom.uom:category_id 9",
+                "account_id account.account:deprecated 5",
+                "account_id account.account:company_id.name 5",
+                "uom_id uom.uom:category_id 9",
             ]
         );
     }

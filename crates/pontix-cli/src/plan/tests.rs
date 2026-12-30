@@ -709,3 +709,36 @@ fn findings_point_only_at_what_the_module_has_to_change() {
     );
     assert!(json.contains("no longer accepts 'inline' in 19.0, set by record my_partner.window"));
 }
+
+#[test]
+fn a_domain_names_the_field_it_belongs_to() {
+    let trees = Trees::new();
+    for (version, fax) in [("18", "\n    fax = fields.Char()"), ("19", "")] {
+        let base = format!("core{version}/odoo/addons/base");
+        trees.write(&format!("{base}/__manifest__.py"), "{'name': 'Base'}");
+        trees.write(
+            &format!("{base}/models.py"),
+            &format!(
+                "class Partner(models.Model):\n    _name = 'res.partner'\n    name = fields.Char(){fax}\n"
+            ),
+        );
+    }
+    trees.write(
+        "custom/my_visit/__manifest__.py",
+        "{'name': 'Visit', 'version': '18.0.1.0.0', 'depends': ['base']}",
+    );
+    trees.write("custom/my_visit/__init__.py", "from . import models\n");
+    trees.write(
+        "custom/my_visit/models.py",
+        "class Visit(models.Model):\n    _name = 'my.visit'\n    host_id = fields.Many2one('res.partner', domain=[('fax', '!=', False)])\n",
+    );
+    let args = PlanArgs {
+        format: Format::Json,
+        ..trees.args()
+    };
+    let (json, _) = plan(&args, false).expect("a report");
+    assert!(
+        json.contains("(path fax in domain= of field host_id)"),
+        "{json}"
+    );
+}

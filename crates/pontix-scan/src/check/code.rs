@@ -132,6 +132,7 @@ impl Checker<'_, '_, '_, '_> {
                 return self.code_model(model, how, &found.location);
             }
             CodeRoot::Model(model) => model.clone(),
+            CodeRoot::Comodel(field) => field.0.clone(),
             CodeRoot::Xmlid(xmlid) => {
                 let id = qualified(self.module, xmlid);
                 match self.versions.source.xmlids.get(&id) {
@@ -177,10 +178,10 @@ impl Checker<'_, '_, '_, '_> {
             };
             return self.method_call(&model, method, how, &found.location);
         }
-        let how = if in_tests {
-            PathUse::Test(found.how)
-        } else {
-            PathUse::Code(found.how)
+        let how = match &found.root {
+            _ if in_tests => PathUse::Test(found.how),
+            CodeRoot::Comodel(field) => PathUse::Domain(field.1.clone()),
+            _ => PathUse::Code(found.how),
         };
         self.code_path(
             &start,
@@ -302,6 +303,7 @@ impl Checker<'_, '_, '_, '_> {
         match root {
             CodeRoot::Own => own.cloned(),
             CodeRoot::Model(model) => Some(model.clone()),
+            CodeRoot::Comodel(field) => Some(field.0.clone()),
             CodeRoot::Xmlid(xmlid) => {
                 let id = if depth == 0 {
                     qualified(self.module, xmlid)

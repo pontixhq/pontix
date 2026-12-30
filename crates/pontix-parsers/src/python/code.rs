@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use pontix_core::{CodeRef, CodeRoot, CodeUse, ModelName, Records, Returned};
+use pontix_core::{CodeRef, CodeRoot, CodeUse, FieldName, ModelName, Records, Returned};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
 use ruff_python_ast::{
     BoolOp, Comprehension, Expr, ExprAttribute, ExprCall, ExprContext, ExprLambda, Operator, Stmt,
@@ -1399,6 +1399,7 @@ fn command_values(command: &Expr) -> Option<&Expr> {
 pub(super) fn field_domain(
     source: &SourceFile<'_>,
     value: &Expr,
+    field: &FieldName,
     comodel: &ModelName,
 ) -> Vec<CodeRef> {
     let Expr::Call(call) = value else {
@@ -1425,14 +1426,14 @@ pub(super) fn field_domain(
     elements(domain)
         .into_iter()
         .filter_map(|condition| {
-            let [field, _, _] = elements(condition)[..] else {
+            let [path, _, _] = elements(condition)[..] else {
                 return None;
             };
             Some(CodeRef {
-                root: CodeRoot::Model(comodel.clone()),
-                path: split(literal(field)?).collect(),
+                root: CodeRoot::Comodel(Box::new((comodel.clone(), field.clone()))),
+                path: split(literal(path)?).collect(),
                 how: CodeUse::Domain,
-                location: source.location(at.unwrap_or(field.start())),
+                location: source.location(at.unwrap_or(path.start())),
                 written_from: 0,
             })
         })
@@ -1807,6 +1808,7 @@ mod tests {
         let root = match &returned.records.root {
             CodeRoot::Own => "self".to_string(),
             CodeRoot::Model(model) => model.to_string(),
+            CodeRoot::Comodel(field) => format!("{} of {}", field.0, field.1),
             CodeRoot::Xmlid(xmlid) => format!("ref({xmlid})"),
             CodeRoot::Returned(inner) => returned_text(inner),
             CodeRoot::Framework(name) => name.clone(),
@@ -1824,6 +1826,7 @@ mod tests {
                 let root = match &r.root {
                     CodeRoot::Own => "self".to_string(),
                     CodeRoot::Model(model) => model.to_string(),
+                    CodeRoot::Comodel(field) => format!("{} of {}", field.0, field.1),
                     CodeRoot::Xmlid(xmlid) => format!("ref({xmlid})"),
                     CodeRoot::Framework(name) => name.clone(),
                     CodeRoot::Config => "config".to_string(),

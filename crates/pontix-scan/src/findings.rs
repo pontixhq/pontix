@@ -1093,6 +1093,7 @@ fn model_use(how: &ModelUse) -> String {
 fn path_use(how: &PathUse) -> String {
     match how {
         PathUse::Related(field) => format!("related= of field {field}"),
+        PathUse::Domain(field) => format!("domain= of field {field}"),
         PathUse::Depends(method) => format!("@api.depends of {method}"),
         PathUse::Onchange(method) => format!("@api.onchange of {method}"),
         PathUse::Constrains(method) => format!("@api.constrains of {method}"),
