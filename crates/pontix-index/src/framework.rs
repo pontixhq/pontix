@@ -84,7 +84,8 @@ impl Framework {
 
     /// Looks up a dotted name: a module such as `odoo.osv.expression`, a
     /// name in one, such as `odoo.tools.ormcache_context`, or a member of a
-    /// class defined in one, such as `odoo.orm.registry.Registry.clear_cache`.
+    /// class one defines or re-exports, such as
+    /// `odoo.modules.registry.Registry.clear_cache`.
     pub fn lookup(&self, dotted: &str) -> Lookup {
         if let Some(package) = self.modules.get(dotted) {
             return Lookup::Found(Api {
@@ -100,13 +101,88 @@ impl Framework {
         if self.modules.contains_key(parent) {
             return self.name(parent, name, 0);
         }
-        if let Some((module, class)) = parent.rsplit_once('.')
-            && let Some(package) = self.modules.get(module)
-            && let Some(class) = package.file.classes.iter().rev().find(|c| c.name == class)
-        {
-            return member(package, class, name);
+        match parent.rsplit_once('.') {
+            Some((module, class)) => self.member(module, class, name, 0),
+            None => Lookup::Unknown,
         }
-        Lookup::Unknown
+    }
+
+    /// A member of a class, its own or from the classes it derives from.
+    /// Missing only when no base can hold it: one from Odoo that cannot be
+    /// followed may, and so may a class `__getattr__`, so the member is then
+    /// unknown. So is an attribute only assigned on the object, which other
+    /// files may do too: 20.0 sets `request.session` outside `Request`.
+    /// Bases from the standard library, such as `Mapping`, are not looked
+    /// into.
+    fn member(&self, module: &str, class: &str, name: &str, hops: usize) -> Lookup {
+        let Some((module, package, class)) = self.class(module, class, 0) else {
+            return Lookup::Unknown;
+        };
+        if let Some(found) = class
+            .members
+            .iter()
+            .rev()
+            .find(|member| member.name == name)
+        {
+            return Lookup::Found(Api {
+                location: found.location.clone(),
+                deprecated: found.deprecated.clone(),
+                module: false,
+                returns: None,
+            });
+        }
+        if hops > MAX_HOPS || class.assigned.iter().any(|assigned| assigned == name) {
+            return Lookup::Unknown;
+        }
+        // Python asks `__getattr__` only after every base.
+        let mut dynamic = class
+            .members
+            .iter()
+            .any(|member| member.name == "__getattr__");
+        for base in class.bases.iter().filter(|base| from_odoo(package, base)) {
+            match self.member(module, base, name, hops + 1) {
+                Lookup::Missing => {}
+                Lookup::Unknown => dynamic = true,
+                found @ Lookup::Found(_) => return found,
+            }
+        }
+        if dynamic {
+            Lookup::Unknown
+        } else {
+            Lookup::Missing
+        }
+    }
+
+    /// The class a module defines or imports under a name, with the module
+    /// that defines it.
+    fn class(
+        &self,
+        module: &str,
+        name: &str,
+        hops: usize,
+    ) -> Option<(&str, &Package, &FrameworkClass)> {
+        // `odoo.http.request` stands for the `Request` being served.
+        let name = match (module, name) {
+            ("odoo.http", "request") => "Request",
+            _ => name,
+        };
+        let (module, package) = self.modules.get_key_value(module)?;
+        if let Some(class) = package.file.classes.iter().rev().find(|c| c.name == name) {
+            return Some((module, package, class));
+        }
+        match &package
+            .file
+            .bindings
+            .iter()
+            .rev()
+            .find(|b| b.name == name)?
+            .kind
+        {
+            BindingKind::From { module, name } if hops < MAX_HOPS => {
+                self.class(module, name, hops + 1)
+            }
+            _ => None,
+        }
     }
 
     /// A key of the server configuration, `odoo.tools.config`, as
@@ -466,43 +542,14 @@ fn namespace_name(sets: &BTreeMap<(String, String), Location>, module: &str, nam
     }
 }
 
-/// A member of a class defined in a framework file. Missing only when no
-/// base can hold it: a base defined or imported from Odoo may, and so may a
-/// class `__getattr__`, so the member is then unknown. Bases from the
-/// standard library, such as `Mapping`, are not looked into.
-fn member(package: &Package, class: &FrameworkClass, name: &str) -> Lookup {
-    if let Some(found) = class
-        .members
-        .iter()
-        .rev()
-        .find(|member| member.name == name)
-    {
-        return Lookup::Found(Api {
-            location: found.location.clone(),
-            deprecated: found.deprecated.clone(),
-            module: false,
-            returns: None,
-        });
-    }
-    if class
-        .members
-        .iter()
-        .any(|member| member.name == "__getattr__")
-    {
-        return Lookup::Unknown;
-    }
-    let from_odoo = |base: &String| {
-        package.file.classes.iter().any(|other| &other.name == base)
-            || package.file.bindings.iter().any(|binding| {
-                &binding.name == base
-                    && matches!(&binding.kind, BindingKind::From { module, .. } if module == "odoo" || module.starts_with("odoo.") || module.starts_with('.'))
-            })
-    };
-    if class.bases.iter().any(from_odoo) {
-        Lookup::Unknown
-    } else {
-        Lookup::Missing
-    }
+/// Whether a base of a class in `package` is a class of the same file or
+/// one it imports from Odoo.
+fn from_odoo(package: &Package, base: &str) -> bool {
+    package.file.classes.iter().any(|other| other.name == base)
+        || package.file.bindings.iter().any(|binding| {
+            binding.name == base
+                && matches!(&binding.kind, BindingKind::From { module, .. } if module == "odoo" || module.starts_with("odoo."))
+        })
 }
 
 #[cfg(test)]
@@ -542,7 +589,7 @@ mod tests {
         write(
             root,
             "odoo/orm/registry.py",
-            "from collections.abc import Mapping\nfrom .models import BaseModel\nclass Registry(Mapping):\n    def cursor(self): pass\nclass Child(BaseModel):\n    pass\n",
+            "from collections.abc import Mapping\nfrom .models import BaseModel\nfrom odoo.unread import Thing\nclass Registry(Mapping):\n    def cursor(self): pass\nclass Child(BaseModel):\n    pass\nclass Odd(Thing):\n    pass\n",
         );
         write(root, "odoo/addons/base/__init__.py", "x = 1\n");
         dir
@@ -569,8 +616,8 @@ mod tests {
             Lookup::Found(api) if api.location.file.ends_with("odoo/init.py")
         ));
         assert_eq!(framework.lookup("odoo.osv"), Lookup::Missing);
-        // A class member: there when the class body defines it; missing when
-        // no base can hold it, and unknown when an Odoo base may.
+        // A class member: there when the class or an Odoo base defines it,
+        // and unknown when a base that was not read may.
         assert!(matches!(
             framework.lookup("odoo.orm.registry.Registry.cursor"),
             Lookup::Found(api) if !api.module
@@ -579,11 +626,15 @@ mod tests {
             framework.lookup("odoo.orm.registry.Registry.clear_cache"),
             Lookup::Missing
         );
-        assert_eq!(
+        assert!(matches!(
             framework.lookup("odoo.orm.registry.Child.search"),
+            Lookup::Found(_)
+        ));
+        assert_eq!(
+            framework.lookup("odoo.orm.registry.Odd.search"),
             Lookup::Unknown
         );
-        assert_eq!(framework.lookup("odoo.tools.ormcache.x"), Lookup::Unknown);
+        assert_eq!(framework.lookup("odoo.tools.ormcache.x"), Lookup::Missing);
         assert_eq!(framework.lookup("odoo.addons.base"), Lookup::Unknown);
         // What a framework module imports from outside Odoo is there, as
         // `odoo.fields.date` in 18.0; from an Odoo module not read, unknown.
@@ -607,6 +658,53 @@ mod tests {
                 .is_some_and(|api| api.deprecated.is_none())
         );
         assert!(framework.base_model("_where_calc").is_none());
+    }
+
+    #[test]
+    fn members_are_found_through_reexports_and_bases() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = dir.path();
+        for package in ["", "orm/", "modules/", "modules/registry/"] {
+            write(root, &format!("odoo/{package}__init__.py"), "");
+        }
+        write(
+            root,
+            "odoo/orm/registry.py",
+            "class Registry:\n    def __init__(self):\n        self.ready = False\n    def cursor(self): pass\n",
+        );
+        write(
+            root,
+            "odoo/modules/registry/__init__.py",
+            "from odoo.orm.registry import Registry\n",
+        );
+        write(
+            root,
+            "odoo/sql_db.py",
+            "class BaseCursor:\n    def now(self): pass\nclass Cursor(BaseCursor):\n    def __getattr__(self, name): pass\n",
+        );
+        write(
+            root,
+            "odoo/http.py",
+            "class Request:\n    def __init__(self):\n        self.session = None\n    def render(self): pass\nrequest = LocalStack()()\n",
+        );
+        let framework = framework(root);
+        let known = |name: &str| match framework.lookup(name) {
+            Lookup::Found(_) => "found",
+            Lookup::Missing => "missing",
+            Lookup::Unknown => "unknown",
+        };
+        assert_eq!(known("odoo.modules.registry.Registry.cursor"), "found");
+        assert_eq!(
+            known("odoo.modules.registry.Registry.in_test_mode"),
+            "missing"
+        );
+        // Another file may set it on the object as well.
+        assert_eq!(known("odoo.modules.registry.Registry.ready"), "unknown");
+        assert_eq!(known("odoo.sql_db.Cursor.now"), "found");
+        assert_eq!(known("odoo.sql_db.Cursor.fetchall"), "unknown");
+        assert_eq!(known("odoo.http.request.render"), "found");
+        assert_eq!(known("odoo.http.request.session"), "unknown");
+        assert_eq!(known("odoo.http.request.gone"), "missing");
     }
 
     #[test]

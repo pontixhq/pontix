@@ -283,6 +283,13 @@ It still works in this version. Change it now, while it is a warning.
 +company = self.env.context.get("company_id")
 ```
 
+In a controller, the same three on `request`:
+
+```diff
+-user_id = request.uid
++user_id = request.env.uid
+```
+
 ```diff
 -from odoo.osv import expression
 -domain = expression.AND([domain, [("active", "=", True)]])

@@ -75,7 +75,20 @@ fn api_note(target: OdooVersion, api: &str) -> Option<&'static str> {
             "20.0 reads a model's rows from the SQL that _table_sql() returns: override that.",
         );
     }
-    if let Some(member) = api.strip_prefix("odoo.orm.registry.Registry.") {
+    // What core's own warnings say: odoo/http.py, odoo/sql_db.py and
+    // odoo/orm/environments.py (19.0, and 20.0 for `clear`).
+    match api {
+        "odoo.http.request.uid" => return Some("Write request.env.uid."),
+        "odoo.http.request.context" => return Some("Write request.env.context."),
+        "odoo.http.request.cr" | "odoo.http.request._cr" => return Some("Write request.env.cr."),
+        "odoo.api.Environment.reset" => return Some("Write env.transaction.reset()."),
+        "odoo.api.Environment.clear" => return Some("Write env.transaction.clear()."),
+        "odoo.sql_db.Cursor.split_for_in_conditions" => {
+            return Some("Write odoo.tools.split_every(cr.IN_MAX, ids).");
+        }
+        _ => {}
+    }
+    if let Some(member) = api.strip_prefix("odoo.modules.registry.Registry.") {
         return Some(match (target, member) {
             // 20.0: odoo/orm/environments.py, Transaction.invalidate_ormcache
             // (upgrade_code/19.4-00-ormcache-on-transaction.py).
@@ -1215,7 +1228,7 @@ mod tests {
         );
         let registry = Issue {
             problem: Problem::ApiGone {
-                api: "odoo.orm.registry.Registry.clear_cache".to_string(),
+                api: "odoo.modules.registry.Registry.clear_cache".to_string(),
                 how: ApiUse::Attribute,
             },
             ..gone("ir.rule")

@@ -67,11 +67,15 @@ const RECORD_CALLBACKS: [&str; 3] = ["filtered", "mapped", "sorted"];
 /// Record attributes that are not fields.
 const NOT_FIELDS: [&str; 2] = ["env", "ids"];
 
-/// The class of `env.registry` and of a model's `pool`.
-// shortcut: the 19.0 and 20.0 module; in 18.0 the class is
-// `odoo.modules.registry.Registry`, so the check skips it there (the name is
-// unknown in the source), upgrade when an 18.0 change to it matters.
-const REGISTRY: &str = "odoo.orm.registry.Registry";
+/// The class of `env.registry` and of a model's `pool`, under the name every
+/// version has: 19.0 moved it to `odoo.orm.registry`.
+const REGISTRY: &str = "odoo.modules.registry.Registry";
+
+/// The class of `env.cr`.
+const CURSOR: &str = "odoo.sql_db.Cursor";
+
+/// The class of `env`.
+const ENVIRONMENT: &str = "odoo.api.Environment";
 
 /// Attributes of the environment that are records.
 const ENV_RECORDS: [(&str, &str); 3] = [
@@ -835,11 +839,16 @@ impl<'a, 's> Code<'a, 's> {
                 path.push(attr.to_string());
                 Some(Ty::Records(root, path))
             }
-            Ty::Env if attr == "registry" => Some(Ty::Framework(REGISTRY.to_string())),
-            Ty::Env => ENV_RECORDS
-                .iter()
-                .find(|(name, _)| *name == attr)
-                .map(|(_, model)| Ty::Records(CodeRoot::Model(ModelName::new(*model)), Vec::new())),
+            Ty::Env => Some(match attr {
+                "registry" => Ty::Framework(REGISTRY.to_string()),
+                "cr" => Ty::Framework(CURSOR.to_string()),
+                _ => match ENV_RECORDS.iter().find(|(name, _)| *name == attr) {
+                    Some((_, model)) => {
+                        Ty::Records(CodeRoot::Model(ModelName::new(*model)), Vec::new())
+                    }
+                    None => Ty::Framework(format!("{ENVIRONMENT}.{attr}")),
+                },
+            }),
             Ty::Plain => {
                 if attr == "env" {
                     return Some(Ty::Env);
@@ -1058,8 +1067,13 @@ impl<'a, 's> Code<'a, 's> {
         let receiver = self.ty(&func.value);
         let mut handled: Vec<&Expr> = Vec::new();
         // Called, it is used whatever the chain after it reads.
-        if let Some(Ty::Framework(full)) = &receiver {
-            let root = CodeRoot::Framework(format!("{full}.{method}"));
+        let class = match &receiver {
+            Some(Ty::Framework(full)) => Some(full.as_str()),
+            Some(Ty::Env) => Some(ENVIRONMENT),
+            _ => None,
+        };
+        if let Some(class) = class {
+            let root = CodeRoot::Framework(format!("{class}.{method}"));
             self.emit(root, Vec::new(), CodeUse::Attribute, func.start());
         }
         if let Some(Ty::Framework(full)) = &receiver
@@ -1895,8 +1909,51 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(names.contains(&"odoo.orm.registry.Registry.clear_cache"));
-        assert!(names.contains(&"odoo.orm.registry.Registry.cursor"));
+        assert!(names.contains(&"odoo.modules.registry.Registry.clear_cache"));
+        assert!(names.contains(&"odoo.modules.registry.Registry.cursor"));
+    }
+
+    #[test]
+    fn the_environment_and_its_cursor_are_framework_classes() {
+        let file = parse_python(
+            Path::new("models/x.py"),
+            &[
+                "from odoo import models",
+                "from odoo.http import request",
+                "class Partner(models.Model):",
+                "    _inherit = 'res.partner'",
+                "    def x(self):",
+                "        cr = self.env.cr",
+                "        cr.split_for_in_conditions(self.ids)",
+                "        self.env.reset()",
+                "        request.context.get('lang')",
+                "        self.env.user.name",
+            ]
+            .join("\n"),
+        );
+        let refs = &file.models[0].methods[0].code_refs;
+        let mut names: Vec<&str> = refs
+            .iter()
+            .filter_map(|found| match &found.root {
+                CodeRoot::Framework(name) if found.how == CodeUse::Attribute => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(
+            names,
+            [
+                "odoo.api.Environment.reset",
+                "odoo.http.request.context",
+                "odoo.http.request.context.get",
+                "odoo.sql_db.Cursor",
+                "odoo.sql_db.Cursor.split_for_in_conditions",
+            ]
+        );
+        assert!(refs.iter().any(|found| found.root
+            == CodeRoot::Model(pontix_core::ModelName::new("res.users"))
+            && found.path == ["name"]));
     }
 
     #[test]

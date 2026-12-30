@@ -11,7 +11,8 @@ pub use super::config::ConfigKey;
 use std::path::Path;
 
 use pontix_core::{CodeRoot, Location, ModelName};
-use ruff_python_ast::{Expr, Stmt, StmtClassDef, StmtFunctionDef};
+use ruff_python_ast::visitor::{Visitor, walk_expr};
+use ruff_python_ast::{Expr, ExprContext, Stmt, StmtClassDef, StmtFunctionDef};
 use ruff_python_parser::parse_module;
 use ruff_text_size::Ranged;
 
@@ -90,6 +91,8 @@ pub struct FrameworkClass {
     pub bases: Vec<String>,
     /// Its methods and attributes, in source order.
     pub members: Vec<Member>,
+    /// The attributes its methods assign on `self`, as `self.sid = sid`.
+    pub assigned: Vec<String>,
     /// The parameters its own `__init__` takes by name, without `*args`
     /// and `**kwargs`.
     pub init_params: Vec<String>,
@@ -162,6 +165,7 @@ impl Reader<'_> {
                             .map(|arguments| arguments.args.iter().filter_map(base_name).collect())
                             .unwrap_or_default(),
                         members,
+                        assigned: assigned(class),
                         init_params: class
                             .body
                             .iter()
@@ -348,6 +352,9 @@ impl Reader<'_> {
         let mut deprecated = None;
         for stmt in &class.body {
             match stmt {
+                // `@uid.setter` adds to the property above, which carries
+                // the deprecation.
+                Stmt::FunctionDef(def) if is_accessor(def) => {}
                 Stmt::FunctionDef(def) => {
                     let warned = self.function(def);
                     if matches!(def.name.as_str(), "__init__" | "__new__") && deprecated.is_none() {
@@ -361,6 +368,15 @@ impl Reader<'_> {
                     });
                 }
                 Stmt::Assign(assign) => {
+                    // `_cr = cr` is that member under another name.
+                    let same = match &*assign.value {
+                        Expr::Name(name) => members
+                            .iter()
+                            .rev()
+                            .find(|member: &&Member| member.name == name.id.as_str())
+                            .and_then(|member| member.deprecated.clone()),
+                        _ => None,
+                    };
                     for target in &assign.targets {
                         for name in names(target) {
                             // `__slots__ = ['env', ...]` declares attributes.
@@ -377,7 +393,7 @@ impl Reader<'_> {
                             members.push(Member {
                                 name,
                                 location: self.source.location(stmt.start()),
-                                deprecated: None,
+                                deprecated: same.clone(),
                                 function: false,
                             });
                         }
@@ -413,6 +429,51 @@ impl Reader<'_> {
             None => base,
         })
     }
+}
+
+/// The attributes the class's methods assign on their first parameter.
+fn assigned(class: &StmtClassDef) -> Vec<String> {
+    let mut found = Vec::new();
+    for stmt in &class.body {
+        if let Stmt::FunctionDef(def) = stmt
+            && let Some(receiver) = def.parameters.iter_non_variadic_params().next()
+        {
+            let receiver = receiver.parameter.name.as_str();
+            Assigned {
+                receiver,
+                found: &mut found,
+            }
+            .visit_body(&def.body);
+        }
+    }
+    found
+}
+
+/// Collects the attributes assigned on `receiver`.
+struct Assigned<'a> {
+    receiver: &'a str,
+    found: &'a mut Vec<String>,
+}
+
+impl Visitor<'_> for Assigned<'_> {
+    fn visit_expr(&mut self, expr: &Expr) {
+        if let Expr::Attribute(attribute) = expr
+            && attribute.ctx == ExprContext::Store
+            && let Expr::Name(name) = &*attribute.value
+            && name.id.as_str() == self.receiver
+        {
+            self.found.push(attribute.attr.as_str().to_string());
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Whether a method is the setter or deleter of a property.
+fn is_accessor(def: &StmtFunctionDef) -> bool {
+    def.decorator_list.iter().any(|decorator| {
+        matches!(&decorator.expression, Expr::Attribute(attribute)
+            if matches!(attribute.attr.as_str(), "setter" | "deleter"))
+    })
 }
 
 /// `deprecated` or `api.deprecated`, called with a message or not.
@@ -504,6 +565,42 @@ mod tests {
             })
             .map(|binding| binding.name.as_str())
             .collect()
+    }
+
+    #[test]
+    fn a_property_keeps_the_deprecation_of_its_getter() {
+        let source = [
+            "class Request:",
+            "    def __init__(self, session):",
+            "        self.session, self.db = session",
+            "    @property",
+            "    def uid(self):",
+            "        warnings.warn('use env.uid', DeprecationWarning)",
+            "        return self.env.uid",
+            "    @uid.setter",
+            "    def uid(self, value):",
+            "        raise NotImplementedError",
+            "    _uid = uid",
+            "    lang = None",
+        ]
+        .join("\n");
+        let file = parse_framework(Path::new("odoo/http.py"), &source, "odoo.http", false);
+        let class = &file.classes[0];
+        let members: Vec<(&str, bool)> = class
+            .members
+            .iter()
+            .map(|member| (member.name.as_str(), member.deprecated.is_some()))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                ("__init__", false),
+                ("uid", true),
+                ("_uid", true),
+                ("lang", false)
+            ]
+        );
+        assert_eq!(class.assigned, ["session", "db"]);
     }
 
     #[test]

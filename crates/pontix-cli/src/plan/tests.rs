@@ -711,6 +711,69 @@ fn findings_point_only_at_what_the_module_has_to_change() {
 }
 
 #[test]
+fn members_of_the_registry_and_the_request_are_checked() {
+    let trees = Trees::new();
+    let http = |warning: &str| {
+        format!(
+            "class Request:\n    def __init__(self):\n        self.session = None\n    @property\n    def uid(self):\n        {warning}\n        return self.env.uid\nrequest = Local()\n"
+        )
+    };
+    trees.write("core18/odoo/http.py", &http("pass"));
+    trees.write(
+        "core19/odoo/http.py",
+        &http("warnings.warn('Use request.env.uid', DeprecationWarning)")
+            .replace("self.session = None", "pass"),
+    );
+    let registry = "class Registry:\n    def cursor(self): pass\n";
+    trees.write("core18/odoo/modules/__init__.py", "");
+    trees.write(
+        "core18/odoo/modules/registry.py",
+        &format!("{registry}    def in_test_mode(self): pass\n"),
+    );
+    trees.write("core19/odoo/modules/__init__.py", "");
+    trees.write(
+        "core19/odoo/modules/registry/__init__.py",
+        "from odoo.orm.registry import Registry\n",
+    );
+    trees.write("core19/odoo/orm/registry.py", registry);
+    trees.write(
+        "custom/my_partner/models.py",
+        "from odoo.http import request\nclass Partner(models.Model):\n    _inherit = 'res.partner'\n    def x(self):\n        self.env.registry.cursor()\n        self.env.registry.in_test_mode()\n        request.session.sid\n        return request.uid\n",
+    );
+    let args = PlanArgs {
+        format: Format::Json,
+        ..trees.args()
+    };
+    let (json, _) = plan(&args, false).expect("a report");
+    let report: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    let found: Vec<String> = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| {
+            finding["code"]
+                .as_str()
+                .is_some_and(|code| code.starts_with("PTX-A"))
+        })
+        .map(|finding| {
+            format!(
+                "{} {} {}",
+                finding["code"].as_str().unwrap_or_default(),
+                finding["subject"].as_str().unwrap_or_default(),
+                finding["locations"][0]["line"]
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "PTX-A101 odoo.modules.registry.Registry.in_test_mode 6",
+            "PTX-A102 odoo.http.request.uid 8",
+        ]
+    );
+}
+
+#[test]
 fn a_domain_names_the_field_it_belongs_to() {
     let trees = Trees::new();
     for (version, fax) in [("18", "\n    fax = fields.Char()"), ("19", "")] {
