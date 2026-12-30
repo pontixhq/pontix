@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pontix_core::{
-    Basis, CodeUse, Confidence, CoreBasis, FieldName, Finding, ModelName, ModuleName, OdooVersion,
-    PtxCode, RefKind, Severity, Suggestion,
+    Basis, Category, CodeUse, Confidence, CoreBasis, FieldName, Finding, ModelName, ModuleName,
+    OdooVersion, PtxCode, RefKind, Severity, Storage, Suggestion,
 };
 
 use crate::check::JSON_ROUTE;
@@ -125,7 +125,16 @@ pub fn report(scan: &Scan) -> Report {
         let finding = grouped.entry(key).or_insert_with(|| Finding {
             code: classified.code,
             severity,
-            category: classified.code.category(),
+            category: match classified.code.category() {
+                // Raised to an error, because here it does not run at all.
+                Category::Behavior
+                    if severity == Severity::Error
+                        && classified.code.severity() != Severity::Error =>
+                {
+                    Category::CodeBreak
+                }
+                category => category,
+            },
             module: issue.module.clone(),
             subject: classified.subject,
             message: classified.message,
@@ -950,7 +959,15 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 None => model.to_string(),
             };
             let what = match field {
-                Some(_) => format!("Stored field {subject} ({storage:?})"),
+                Some(_) => {
+                    let kept = match storage {
+                        Storage::Column => " (column)",
+                        Storage::RelationTable => " (relation table)",
+                        Storage::Attachment => " (attachments)",
+                        Storage::NotStored | Storage::Unknown => "",
+                    };
+                    format!("Stored field {subject}{kept}")
+                }
                 None => format!("The table of model {subject}"),
             };
             let successor = renamed.as_ref().map(|renamed| match &renamed.to.1 {

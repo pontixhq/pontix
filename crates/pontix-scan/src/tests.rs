@@ -1183,6 +1183,7 @@ fn only_renamed_parameters_are_info() {
         .find(|finding| finding.code == PtxCode::P402)
         .expect("the parameters finding");
     assert_eq!(params.severity, Severity::Info);
+    assert_eq!(params.category, pontix_core::Category::Behavior);
 }
 
 fn code_ref(root: CodeRoot, path: &[&str], how: CodeUse, line: u32) -> CodeRef {
@@ -3281,6 +3282,8 @@ fn a_keyword_passed_to_super_that_core_no_longer_takes_is_an_error() {
         .find(|finding| finding.code == PtxCode::P402)
         .expect("the parameters finding");
     assert_eq!(params.severity, Severity::Error);
+    // A TypeError, not another behavior.
+    assert_eq!(params.category, pontix_core::Category::CodeBreak);
     assert!(
         params.message.contains("forced by keyword"),
         "{}",

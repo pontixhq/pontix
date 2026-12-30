@@ -352,7 +352,7 @@ fn core_data_is_counted_per_module_unless_asked_in_full() {
     args.core_data = CoreData::Full;
     let (full, _) = plan(&args, false).expect("a report");
     assert!(
-        full.contains("PTX-D901  Stored field res.partner.fax (Column) goes away in 19.0"),
+        full.contains("PTX-D901  Stored field res.partner.fax (column) goes away in 19.0"),
         "{full}"
     );
     assert!(!full.contains("Every finding: --core-data full"), "{full}");
