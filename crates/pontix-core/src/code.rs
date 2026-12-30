@@ -102,6 +102,12 @@ pub enum CodeUse {
     /// A key taken from values the method is given that it never tests for:
     /// `vals["name"]`, a `KeyError` when it is not there.
     ValuesItem,
+    /// Writes a plain string to a field, as a value of `create`/`write` or
+    /// by assignment. The path ends with that string: `["state", "done"]`.
+    KeySet,
+    /// Compares a field with one plain string only, in code or in a domain:
+    /// `order.state == "done"`. The path ends with that string.
+    KeyCompared,
     /// The field path of a domain condition, as in
     /// `search([("partner_id.name", "=", x)])`.
     Domain,

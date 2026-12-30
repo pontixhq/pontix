@@ -215,10 +215,10 @@ def migrate(cr, version):
 **Alike (info).** Core may now do what your module adds. Compare the two, and
 drop the field, or the module, if it does.
 
-## PTX-F208: A record sets a value core no longer accepts
+## PTX-F208: Core no longer accepts a value you use
 
-Odoo raises `ValueError` when it loads the file, so the module does not
-install. Use one of the values the message lists. Core's own settings
+In a data file, Odoo raises `ValueError` when it loads it, so the module does
+not install. Use one of the values the message lists. Core's own settings
 actions simply dropped `inline`, which leaves the default, `current`:
 
 ```diff
@@ -226,6 +226,16 @@ actions simply dropped `inline`, which leaves the default, `current`:
      <field name="res_model">res.config.settings</field>
 -    <field name="target">inline</field>
  </record>
+```
+
+In Python, writing the value raises the same error. A warning means the code
+only compares with it: nothing fails, but the test always gives the same
+answer. Look for what took the value's place: a locked purchase order is no
+longer in the state `done`, it has `locked` set.
+
+```diff
+-if order.state == "done":
++if order.locked:
 ```
 
 ## PTX-P401: You extend a method that is gone

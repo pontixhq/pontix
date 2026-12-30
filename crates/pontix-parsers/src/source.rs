@@ -60,3 +60,13 @@ impl<'a> SourceFile<'a> {
         }
     }
 }
+
+/// Whether a string may be the key of a selection: short and without spaces,
+/// as keys are.
+pub(crate) fn is_key(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}

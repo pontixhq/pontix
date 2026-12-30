@@ -25,8 +25,8 @@ mod code;
 mod js;
 mod qweb;
 use crate::{
-    ApiUse, Evidence, FieldClash, Issue, ModelUse, PathUse, Problem, Renamed, Since, defining,
-    derived,
+    ApiUse, Evidence, FieldClash, Issue, KeyUse, ModelUse, PathUse, Problem, Renamed, Since,
+    defining, derived,
 };
 
 /// Where Odoo 19 names a class's model: only a string `_inherit` becomes
@@ -628,24 +628,51 @@ impl Checker<'_, '_, '_, '_> {
     /// A record that sets a selection field to a key the source accepts and
     /// the target does not: `convert_to_cache` raises `ValueError`. Only
     /// when the code gives every key in both versions.
-    // shortcut: records of CSV files are not read for this, nor the values
-    // Python writes: extend both if modules turn out to set such keys there.
+    // shortcut: records of CSV files are not read for this: none of 1,074
+    // set such a key (30 Dec 2026), extend if modules turn out to.
     fn selection_value(&mut self, module: &Module, set: &KeyValue) {
+        let record = (set.id.as_deref())
+            .map(|id| qualified(&module.name, id))
+            .unwrap_or_default();
+        self.selection_key(
+            &set.model,
+            &set.field,
+            &set.value,
+            KeyUse::Record(record),
+            &set.location,
+        );
+    }
+
+    /// A key the code writes to a selection field or compares it with.
+    fn selection_key(
+        &mut self,
+        model: &ModelName,
+        field: &FieldName,
+        value: &str,
+        how: KeyUse,
+        at: &Location,
+    ) {
+        let value = value.to_string();
         let (source, target) = (&self.versions.source, &self.versions.target);
         let (from, to) = self.scope;
         let (Some(before), Some(after)) = (
             source
                 .models
-                .get(&set.model)
-                .and_then(|view| lookup(view, &set.field, from)),
+                .get(model)
+                .and_then(|view| lookup(view, field, from)),
             target
                 .models
-                .get(&set.model)
-                .and_then(|view| lookup(view, &set.field, to)),
+                .get(model)
+                .and_then(|view| lookup(view, field, to)),
         ) else {
             return;
         };
         if *before.field_type != FieldType::Selection || *after.field_type != FieldType::Selection {
+            return;
+        }
+        // Gone from the target, the field is now the module's own, with the
+        // keys the module gives it: `PTX-F205` says that.
+        if self.versions.upgrading.contains(after.owner) {
             return;
         }
         let (Written::Value(had), Written::Value(has)) =
@@ -653,28 +680,24 @@ impl Checker<'_, '_, '_, '_> {
         else {
             return;
         };
-        if !had.contains(&set.value) || has.contains(&set.value) {
+        if !had.contains(&value) || has.contains(&value) {
             return;
         }
         // A key a gone dependency added went with it: `PTX-M001` says that.
         let kept = |module: &Module| target.full.modules.iter().any(|m| m.name == module.name);
         if source.full.modules.iter().any(|module| {
             !kept(module)
-                && declarations(module, &set.model, &set.field, source.full.version)
+                && declarations(module, model, field, source.full.version)
                     .into_iter()
-                    .any(|def| brings(def, &set.value))
+                    .any(|def| brings(def, &value))
         }) {
             return;
         }
         let problem = Problem::SelectionValueGone {
-            model: set.model.clone(),
-            field: set.field.clone(),
-            value: set.value.clone(),
-            record: set
-                .id
-                .as_deref()
-                .map(|id| qualified(&module.name, id))
-                .unwrap_or_default(),
+            model: model.clone(),
+            field: field.clone(),
+            value,
+            how,
             accepted: has,
         };
         let evidence = Evidence {
@@ -682,7 +705,7 @@ impl Checker<'_, '_, '_, '_> {
             after: Some(after.type_at.clone()),
             rule: None,
         };
-        self.push(&set.location, problem, Since::Upgrade, evidence);
+        self.push(at, problem, Since::Upgrade, evidence);
     }
 
     /// The fields a record sets and, for a view, those its architecture
@@ -712,6 +735,12 @@ impl Checker<'_, '_, '_, '_> {
                 .chain(std::iter::once(&field.name))
                 .map(FieldName::as_str)
                 .collect();
+            if let (Some(value), Some(attribute)) = (&field.compared, &field.attribute) {
+                let how = KeyUse::View(id.to_string(), attribute.clone());
+                let path: Vec<String> = path.iter().map(ToString::to_string).collect();
+                self.key_path(&model, &path, value, how, &field.location);
+                continue;
+            }
             // Odoo installed the source version, so a locator naming a field
             // the view's model lacks there matched one in an embedded view
             // of another model, such as `qty` in a list of `item_ids`.

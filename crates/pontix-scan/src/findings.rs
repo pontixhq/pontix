@@ -10,8 +10,8 @@ use pontix_core::{
 
 use crate::check::JSON_ROUTE;
 use crate::{
-    ApiUse, ConfigKindChange, ConfigRead, FieldClash, Issue, ModelUse, PathUse, PortLoss, Problem,
-    Scan, Since,
+    ApiUse, ConfigKindChange, ConfigRead, FieldClash, Issue, KeyUse, ModelUse, PathUse, PortLoss,
+    Problem, Scan, Since,
 };
 
 /// What Pontix does not check yet. A report always lists them, so that no
@@ -271,28 +271,48 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
             model,
             field,
             value,
-            record,
+            how,
             accepted,
         } => {
             // Enough to pick from; longer lists are in core.
             const NAMED: usize = 8;
-            let by = if record.is_empty() {
-                String::new()
-            } else {
-                format!(", set by record {record}")
-            };
             let keys = if accepted.len() <= NAMED {
                 format!(" It accepts: {}.", accepted.join(", "))
             } else {
                 String::new()
             };
-            plain(
-                PtxCode::F208,
-                format!("{model}.{field} '{value}'"),
-                format!(
-                    "Selection field {model}.{field} no longer accepts '{value}' in {target}{by}: Odoo raises ValueError when it loads the file.{keys}"
+            let (tests, use_) = match how {
+                KeyUse::Test(inner) => (" in tests", inner.as_ref()),
+                how => ("", how),
+            };
+            let by = match use_ {
+                KeyUse::Record(id) if id.is_empty() => {
+                    ": Odoo raises ValueError when it loads the file".to_string()
+                }
+                KeyUse::Record(id) => {
+                    format!(", set by record {id}: Odoo raises ValueError when it loads the file")
+                }
+                KeyUse::Set | KeyUse::Test(_) => {
+                    format!(", written in Python code{tests}: Odoo raises ValueError")
+                }
+                KeyUse::Compared => format!(
+                    ", compared in Python code{tests}: no record has it any more, so the test always gives the same answer"
                 ),
-            )
+                KeyUse::View(id, attribute) => format!(
+                    ", compared in {attribute} of view {id}: no record has it any more, so the test always gives the same answer"
+                ),
+            };
+            Classified {
+                severity: matches!(how, KeyUse::Compared | KeyUse::View(..) | KeyUse::Test(_))
+                    .then_some(Severity::Warning),
+                ..plain(
+                    PtxCode::F208,
+                    format!("{model}.{field} '{value}'"),
+                    format!(
+                        "Selection field {model}.{field} no longer accepts '{value}' in {target}{by}.{keys}"
+                    ),
+                )
+            }
         }
         Problem::ApiGone { api, how } => Classified {
             // What a class sets and Odoo no longer reads is ignored: how much
@@ -1145,6 +1165,8 @@ fn code_use(how: CodeUse) -> &'static str {
         CodeUse::Attribute => "attribute",
         CodeUse::Values => "values written",
         CodeUse::ValuesRead | CodeUse::ValuesItem => "values read",
+        CodeUse::KeySet => "selection key written",
+        CodeUse::KeyCompared => "selection key compared",
         CodeUse::Domain => "domain",
         CodeUse::FieldString => "field name in a string",
         CodeUse::Call | CodeUse::OrmCall => "method call",

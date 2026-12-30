@@ -225,7 +225,27 @@ pub(super) static NO_RETURNS: std::sync::LazyLock<Returns> = std::sync::LazyLock
 
 /// The keys of the values dicts each method of a class returns, with where
 /// each key is written: `_get_move_values` returning `{"name": ...}`.
-pub(super) type Helpers = HashMap<String, Vec<(String, TextSize)>>;
+pub(super) type Helpers = HashMap<String, Vec<Key>>;
+
+/// A key of a values dict.
+#[derive(Debug, Clone)]
+pub(super) struct Key {
+    pub(super) name: String,
+    /// Where it is written.
+    at: TextSize,
+    /// The plain string it is given, with where.
+    value: Option<(String, TextSize)>,
+}
+
+impl Key {
+    fn new(key: &Expr, value: Option<&Expr>) -> Option<Self> {
+        Some(Self {
+            name: literal(key)?.to_string(),
+            at: key.start(),
+            value: value.and_then(|value| Some((plain(value)?.to_string(), value.start()))),
+        })
+    }
+}
 
 /// No helpers: a function outside any class.
 pub(super) static NO_HELPERS: std::sync::LazyLock<Helpers> = std::sync::LazyLock::new(HashMap::new);
@@ -251,11 +271,7 @@ pub(super) fn helpers(class: &StmtClassDef) -> Helpers {
 }
 
 /// The keys of the dicts a body returns, in statement order.
-fn returned(
-    body: &[Stmt],
-    built: &HashMap<String, Vec<(String, TextSize)>>,
-    keys: &mut Vec<(String, TextSize)>,
-) {
+fn returned(body: &[Stmt], built: &HashMap<String, Vec<Key>>, keys: &mut Vec<Key>) {
     for stmt in body {
         match stmt {
             Stmt::Return(ret) => match ret.value.as_deref() {
@@ -287,13 +303,10 @@ fn returned(
 }
 
 /// The literal string keys of a dict, with where each is.
-fn dict_literal_keys(dict: &ruff_python_ast::ExprDict) -> Vec<(String, TextSize)> {
+fn dict_literal_keys(dict: &ruff_python_ast::ExprDict) -> Vec<Key> {
     dict.items
         .iter()
-        .filter_map(|item| {
-            let key = item.key.as_ref()?;
-            literal(key).map(|name| (name.to_string(), key.start()))
-        })
+        .filter_map(|item| Key::new(item.key.as_ref()?, Some(&item.value)))
         .collect()
 }
 
@@ -301,11 +314,8 @@ fn dict_literal_keys(dict: &ruff_python_ast::ExprDict) -> Vec<(String, TextSize)
 /// flow-insensitive: `vals = {...}`, `vals = self.helper(...)`,
 /// `vals.update({...})`, `vals["key"] = ...`, `vals.setdefault("key", ...)`.
 /// Nested functions and classes are not entered.
-fn dict_vars(
-    body: &[Stmt],
-    helper_keys: Option<(&str, &Helpers)>,
-) -> HashMap<String, Vec<(String, TextSize)>> {
-    let mut vars: HashMap<String, Vec<(String, TextSize)>> = HashMap::new();
+fn dict_vars(body: &[Stmt], helper_keys: Option<(&str, &Helpers)>) -> HashMap<String, Vec<Key>> {
+    let mut vars: HashMap<String, Vec<Key>> = HashMap::new();
     let mut pending: Vec<&[Stmt]> = vec![body];
     while let Some(stmts) = pending.pop() {
         for stmt in stmts {
@@ -328,12 +338,13 @@ fn dict_vars(
                                 }
                             }
                             Expr::Subscript(subscript) => {
-                                if let (Expr::Name(name), Some(key)) =
-                                    (&*subscript.value, literal(&subscript.slice))
-                                {
+                                if let (Expr::Name(name), Some(key)) = (
+                                    &*subscript.value,
+                                    Key::new(&subscript.slice, Some(&assign.value)),
+                                ) {
                                     vars.entry(name.id.as_str().to_string())
                                         .or_default()
-                                        .push((key.to_string(), subscript.slice.start()));
+                                        .push(key);
                                 }
                             }
                             _ => {}
@@ -350,14 +361,14 @@ fn dict_vars(
                     let Expr::Name(name) = &*method.value else {
                         continue;
                     };
-                    let added: Vec<(String, TextSize)> =
-                        match (method.attr.as_str(), call.arguments.args.first()) {
-                            ("update", Some(Expr::Dict(dict))) => dict_literal_keys(dict),
-                            ("setdefault", Some(key)) => literal(key)
-                                .map(|found| vec![(found.to_string(), key.start())])
-                                .unwrap_or_default(),
-                            _ => Vec::new(),
-                        };
+                    let added: Vec<Key> = match (method.attr.as_str(), call.arguments.args.first())
+                    {
+                        ("update", Some(Expr::Dict(dict))) => dict_literal_keys(dict),
+                        ("setdefault", Some(key)) => Key::new(key, call.arguments.args.get(1))
+                            .into_iter()
+                            .collect(),
+                        _ => Vec::new(),
+                    };
                     if !added.is_empty() {
                         vars.entry(name.id.as_str().to_string())
                             .or_default()
@@ -390,7 +401,7 @@ fn helper_call<'h>(
     call: &ruff_python_ast::ExprCall,
     receiver: &str,
     helpers: &'h Helpers,
-) -> Option<&'h Vec<(String, TextSize)>> {
+) -> Option<&'h Vec<Key>> {
     let Expr::Attribute(method) = &*call.func else {
         return None;
     };
@@ -545,7 +556,7 @@ struct Code<'a, 's> {
     /// The values dicts the methods of the class return.
     helpers: &'a Helpers,
     /// The keys of the values dicts local names hold.
-    dict_vars: HashMap<String, Vec<(String, TextSize)>>,
+    dict_vars: HashMap<String, Vec<Key>>,
     /// What the methods of a non-model class return.
     returns: &'a Returns,
     /// Local names that only ever hold a test `Form`.
@@ -1254,6 +1265,9 @@ impl<'a, 's> Code<'a, 's> {
                             path.len(),
                         );
                     }
+                    if let Some(value) = plain(&item.value) {
+                        self.key_set(root, &field_path, value, item.value.start(), path.len());
+                    }
                     for command in elements(&item.value) {
                         if let Some(values) = command_values(command) {
                             self.values(values, root, &field_path);
@@ -1290,11 +1304,84 @@ impl<'a, 's> Code<'a, 's> {
         }
     }
 
-    fn keys(&mut self, keys: &[(String, TextSize)], root: &CodeRoot, path: &[String]) {
-        for (key, at) in keys {
+    fn keys(&mut self, keys: &[Key], root: &CodeRoot, path: &[String]) {
+        for key in keys {
             let mut field_path = path.to_vec();
-            field_path.push(key.clone());
-            self.emit_from(root.clone(), field_path, CodeUse::Values, *at, path.len());
+            field_path.push(key.name.clone());
+            if let Some((value, at)) = &key.value {
+                self.key_set(root, &field_path, value, *at, path.len());
+            }
+            self.emit_from(
+                root.clone(),
+                field_path,
+                CodeUse::Values,
+                key.at,
+                path.len(),
+            );
+        }
+    }
+
+    /// The plain string `value` written to the field at the end of `path`.
+    fn key_set(
+        &mut self,
+        root: &CodeRoot,
+        path: &[String],
+        value: &str,
+        at: TextSize,
+        from: usize,
+    ) {
+        let mut path = path.to_vec();
+        path.push(value.to_string());
+        self.emit_from(root.clone(), path, CodeUse::KeySet, at, from);
+    }
+
+    /// `target = value`, for a field or a key of values the method is given.
+    fn assigned_key(&mut self, target: &Expr, value: &Expr) {
+        let Some(key) = plain(value) else {
+            return;
+        };
+        match target {
+            Expr::Attribute(attribute) => {
+                if let Some(Ty::Records(root, path)) = self.attribute(attribute)
+                    && !path.is_empty()
+                {
+                    let from = self.inherited(target);
+                    self.key_set(&root, &path, key, value.start(), from);
+                }
+            }
+            Expr::Subscript(subscript) => {
+                if let (Some(root), Some(field)) =
+                    (self.given_root(&subscript.value), literal(&subscript.slice))
+                {
+                    self.key_set(&root, &[field.to_string()], key, value.start(), 0);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `order.state == "done"`, or `in` a list of that one string: with
+    /// others beside it, the comparison still finds records.
+    fn compared_key(&mut self, compare: &ruff_python_ast::ExprCompare) {
+        for (index, op) in compare.ops.iter().enumerate() {
+            let (left, right) = (&compare.operands[index], &compare.operands[index + 1]);
+            let (field, value) = match op {
+                CmpOp::Eq | CmpOp::NotEq if plain(left).is_some() => (right, left),
+                CmpOp::Eq | CmpOp::NotEq => (left, right),
+                CmpOp::In | CmpOp::NotIn => match elements(right).as_slice() {
+                    [one] => (left, *one),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            if let (Expr::Attribute(attribute), Some(value)) = (field, plain(value))
+                && let Some(Ty::Records(root, mut path)) = self.attribute(attribute)
+                && !path.is_empty()
+            {
+                path.push(value.to_string());
+                let from = self.inherited(field);
+                self.emit_from(root, path, CodeUse::KeyCompared, field.start(), from);
+            }
         }
     }
 
@@ -1311,6 +1398,7 @@ impl<'a, 's> Code<'a, 's> {
                 }
             }
             Expr::Compare(compare) => {
+                self.compared_key(compare);
                 for (index, op) in compare.ops.iter().enumerate() {
                     if matches!(op, CmpOp::In | CmpOp::NotIn)
                         && let Some(root) = self.given_root(&compare.operands[index + 1])
@@ -1338,6 +1426,9 @@ impl<'a, 's> Code<'a, 's> {
                         for keyword in &arguments.keywords {
                             if let Some(name) = &keyword.arg {
                                 let path = vec![name.as_str().to_string()];
+                                if let Some(value) = plain(&keyword.value) {
+                                    self.key_set(&root, &path, value, keyword.value.start(), 0);
+                                }
                                 self.emit(root.clone(), path, CodeUse::Values, keyword.start());
                             }
                         }
@@ -1389,6 +1480,18 @@ impl<'a, 's> Code<'a, 's> {
                     parts[0].start(),
                     path.len(),
                 );
+                if let Some(value) = domain_key(&parts) {
+                    let mut key_path = path.to_vec();
+                    key_path.extend(split(field));
+                    key_path.push(value.to_string());
+                    self.emit_from(
+                        root.clone(),
+                        key_path,
+                        CodeUse::KeyCompared,
+                        parts[0].start(),
+                        path.len(),
+                    );
+                }
             }
         }
     }
@@ -1437,6 +1540,12 @@ impl<'e> Visitor<'e> for Code<'_, '_> {
                             from,
                         );
                     }
+                }
+                walk_stmt(self, stmt);
+            }
+            Stmt::Assign(assign) => {
+                for target in &assign.targets {
+                    self.assigned_key(target, &assign.value);
                 }
                 walk_stmt(self, stmt);
             }
@@ -1551,7 +1660,7 @@ pub(super) fn field_domain(
 
 /// The elements of a list or tuple literal, or the element a list
 /// comprehension builds; nothing for anything else.
-fn elements(expr: &Expr) -> Vec<&Expr> {
+pub(crate) fn elements(expr: &Expr) -> Vec<&Expr> {
     match expr {
         Expr::List(list) => list.elts.iter().collect(),
         Expr::Tuple(tuple) => tuple.elts.iter().collect(),
@@ -1874,11 +1983,32 @@ fn return_values<'e>(body: &'e [Stmt], values: &mut Vec<&'e Expr>) {
     }
 }
 
-pub(super) fn literal(expr: &Expr) -> Option<&str> {
+pub(crate) fn literal(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::StringLiteral(literal) => Some(literal.value.to_str()),
         _ => None,
     }
+}
+
+/// The one plain string a domain condition compares its field with:
+/// `("state", "=", "done")`, or `in` a list of that string alone.
+pub(crate) fn domain_key<'e>(condition: &[&'e Expr]) -> Option<&'e str> {
+    let [_, operator, value] = condition else {
+        return None;
+    };
+    match literal(operator)? {
+        "=" | "!=" => plain(value),
+        "in" | "not in" => match elements(value).as_slice() {
+            [one] => plain(one),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A literal that may be the key of a selection: short, without spaces.
+pub(crate) fn plain(expr: &Expr) -> Option<&str> {
+    literal(expr).filter(|value| crate::source::is_key(value))
 }
 
 fn model_name(expr: &Expr) -> Option<ModelName> {
@@ -1902,12 +2032,17 @@ mod tests {
     use crate::python::parse_python;
 
     /// Each field or model reference as `root:path how line`, for easy
-    /// comparison: method calls and framework names are left to
+    /// comparison: method calls, selection keys and framework names are left to
     /// [`show_all`].
     fn show(refs: &[CodeRef]) -> Vec<String> {
         let fields: Vec<CodeRef> = refs
             .iter()
-            .filter(|r| r.how != CodeUse::Call && !matches!(r.root, CodeRoot::Framework(_)))
+            .filter(|r| {
+                !matches!(
+                    r.how,
+                    CodeUse::Call | CodeUse::KeySet | CodeUse::KeyCompared
+                ) && !matches!(r.root, CodeRoot::Framework(_))
+            })
             .cloned()
             .collect();
         show_all(&fields)
@@ -1949,6 +2084,8 @@ mod tests {
                     CodeUse::Values => "vals",
                     CodeUse::ValuesRead => "vals-read",
                     CodeUse::ValuesItem => "vals-item",
+                    CodeUse::KeySet => "key-set",
+                    CodeUse::KeyCompared => "key-compared",
                     CodeUse::Domain => "domain",
                     CodeUse::FieldString => "string",
                     CodeUse::Call => "call",

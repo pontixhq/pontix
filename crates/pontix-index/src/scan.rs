@@ -913,7 +913,7 @@ mod tests {
         let module = &addons.modules[0];
         assert_eq!(class_names(module), ["Partner"]);
         assert_eq!(ref_paths(&module.models[0].methods[0].code_refs), ["email"]);
-        assert_eq!(ref_paths(&module.code_refs), ["", "login"]);
+        assert_eq!(ref_paths(&module.code_refs), ["", "login", "login.a"]);
         // `from .. import models` leaves tests/ and is not read again, and
         // the fake model's own fields are not the module's.
         assert_eq!(ref_paths(&module.test_refs), ["", "groups_id", "login", ""]);

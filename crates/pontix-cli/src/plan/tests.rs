@@ -795,6 +795,16 @@ fn keys_of_values_are_checked_on_the_model_they_are_for() {
         "custom/my_partner/models.py",
         "class Rule(models.Model):\n    _inherit = 'stock.rule'\n    def _move_values(self):\n        vals = super()._move_values()\n        vals['mine'] = vals['group']\n        vals['note'] = 'x'\n        return vals\n    def _few_values(self):\n        vals = super()._few_values()\n        vals['note'] = 'x'\n        return vals\nclass Move(models.Model):\n    _inherit = 'stock.move'\n    def write(self, vals):\n        if 'group' in vals:\n            vals['a'] = 1\n        return super().write(vals)\n",
     );
+    // A model of a module this one does not install is no second candidate.
+    trees.write(
+        "custom/other/__manifest__.py",
+        "{'name': 'Other', 'version': '18.0.1.0.0', 'depends': ['base']}",
+    );
+    trees.write("custom/other/__init__.py", "from . import models\n");
+    trees.write(
+        "custom/other/models.py",
+        "class Copy(models.Model):\n    _name = 'my.copy'\n    _inherit = 'stock.move'\n",
+    );
     let args = PlanArgs {
         format: Format::Json,
         ..trees.args()
@@ -823,6 +833,71 @@ fn keys_of_values_are_checked_on_the_model_they_are_for() {
             "error stock.move.group 5",
             "error stock.move.note 6",
             "warning stock.move.group 15",
+        ]
+    );
+}
+
+#[test]
+fn gone_selection_keys_are_found_in_code_and_views() {
+    let trees = Trees::new();
+    for (version, keys) in [
+        ("18", "('sale', 'S'), ('done', 'D')"),
+        ("19", "('sale', 'S')"),
+    ] {
+        trees.write(
+            &format!("core{version}/odoo/addons/base/models.py"),
+            &format!(
+                "class Order(models.Model):\n    _name = 'my.order'\n    state = fields.Selection([{keys}])\nclass Line(models.Model):\n    _name = 'my.line'\n    order_id = fields.Many2one('my.order')\nclass View(models.Model):\n    _name = 'ir.ui.view'\n    model = fields.Char()\n    arch = fields.Text()\n"
+            ),
+        );
+    }
+    trees.write(
+        "custom/my_partner/__manifest__.py",
+        "{'name': 'Mine', 'version': '18.0.1.0.0', 'depends': ['base'], 'data': ['views.xml']}",
+    );
+    trees.write(
+        "custom/my_partner/models.py",
+        "class Order(models.Model):\n    _inherit = 'my.order'\n    def close(self):\n        self.state = 'done'\n        self.write({'state': 'done'})\n        vals = {'state': 'done'}\n        return self.create(vals)\n    def write(self, vals):\n        vals['state'] = 'done'\n        return super().write(vals)\n    def reads(self):\n        self.search([('state', '=', 'done')])\n        self.search([('state', 'in', ('sale', 'done'))])\n        lines = self.env['my.line'].search([])\n        lines.filtered(lambda line: line.order_id.state != 'done')\n        return self.state in ('sale', 'done') or self.state in ['done']\n",
+    );
+    trees.write(
+        "custom/my_partner/views.xml",
+        "<odoo>\n<record id=\"v\" model=\"ir.ui.view\">\n<field name=\"model\">my.order</field>\n<field name=\"arch\" type=\"xml\"><form>\n<button name=\"a\" invisible=\"state != 'done'\"/>\n<button name=\"b\" invisible=\"state in ('sale', 'done')\"/>\n<field name=\"state\"/></form></field>\n</record>\n</odoo>\n",
+    );
+    let args = PlanArgs {
+        format: Format::Json,
+        ..trees.args()
+    };
+    let (json, _) = plan(&args, false).expect("a report");
+    let report: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    let found: Vec<String> = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| finding["code"] == "PTX-F208")
+        .map(|finding| {
+            let lines: Vec<String> = finding["locations"]
+                .as_array()
+                .expect("locations")
+                .iter()
+                .map(|at| {
+                    let file = at["path"].as_str().unwrap_or_default();
+                    format!("{}:{}", file.rsplit('/').next().unwrap_or(file), at["line"])
+                })
+                .collect();
+            format!(
+                "{} {} {}",
+                finding["severity"].as_str().unwrap_or_default(),
+                finding["subject"].as_str().unwrap_or_default(),
+                lines.join(" ")
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "error my.order.state 'done' models.py:4 models.py:5 models.py:6 models.py:9",
+            // Never with another key beside it: `in ('sale', 'done')`.
+            "warning my.order.state 'done' models.py:12 models.py:15 models.py:16 views.xml:5",
         ]
     );
 }

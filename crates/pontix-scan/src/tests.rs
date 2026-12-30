@@ -853,6 +853,7 @@ fn view(
                     within: Vec::new(),
                     locator: false,
                     attribute: None,
+                    compared: None,
                     location: at(file, *at_line),
                 })
                 .collect(),
@@ -950,6 +951,7 @@ fn checks_views_records_and_external_ids_in_data_files() {
             within: Vec::new(),
             locator: true,
             attribute: None,
+            compared: None,
             location: at(MINE, line),
         });
     }

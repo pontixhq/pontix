@@ -12,10 +12,12 @@ use pontix_core::{
     ModelName, OwlTemplate, Precision, Record, RefKind, Report, ServerCode, View, XmlRef,
 };
 use roxmltree::{Document, Node, ParsingOptions};
-use ruff_python_ast::Expr;
+use ruff_python_ast::visitor::{Visitor, walk_expr};
+use ruff_python_ast::{CmpOp, Expr};
 use ruff_python_parser::parse_expression;
 use ruff_text_size::TextSize;
 
+use crate::python::code::{domain_key, elements, literal, plain};
 use crate::source::SourceFile;
 
 /// Most nodes Pontix reads from one file. Odoo's largest data files hold a
@@ -456,6 +458,7 @@ impl Reader<'_> {
                             within: within.clone(),
                             locator: position.is_some(),
                             attribute: None,
+                            compared: None,
                             location: self.location(node),
                         });
                         // Elements inside a field are its embedded views,
@@ -495,29 +498,31 @@ impl Reader<'_> {
     /// do not parse are left alone.
     fn expressions(&self, node: Node<'_, '_>, within: &[FieldName], found: &mut Vec<ArchField>) {
         let location = self.location(node);
-        let mut push = |names: Vec<String>, comodel: Option<&FieldName>, attribute: &str| {
-            for name in names {
-                // `parent.x` is a field of the record holding this one.
-                let (within, name) = match name.strip_prefix("parent.") {
-                    Some(rest) => match within.split_last() {
-                        Some((_, outer)) => (outer.to_vec(), rest.to_string()),
-                        None => continue,
-                    },
-                    None => {
-                        let mut path = within.to_vec();
-                        path.extend(comodel.cloned());
-                        (path, name)
-                    }
-                };
-                found.push(ArchField {
-                    name: FieldName::new(name),
-                    within,
-                    locator: false,
-                    attribute: Some(attribute.to_string()),
-                    location: location.clone(),
-                });
-            }
-        };
+        let mut push =
+            |names: Vec<(String, Option<String>)>, comodel: Option<&FieldName>, attribute: &str| {
+                for (name, compared) in names {
+                    // `parent.x` is a field of the record holding this one.
+                    let (within, name) = match name.strip_prefix("parent.") {
+                        Some(rest) => match within.split_last() {
+                            Some((_, outer)) => (outer.to_vec(), rest.to_string()),
+                            None => continue,
+                        },
+                        None => {
+                            let mut path = within.to_vec();
+                            path.extend(comodel.cloned());
+                            (path, name)
+                        }
+                    };
+                    found.push(ArchField {
+                        name: FieldName::new(name),
+                        within,
+                        locator: false,
+                        attribute: Some(attribute.to_string()),
+                        compared,
+                        location: location.clone(),
+                    });
+                }
+            };
         let written: Vec<(&str, &str)> = if node.has_tag_name("attribute") {
             match (node.attribute("name"), node.text()) {
                 (Some(name), Some(text)) => vec![(name, text)],
@@ -535,7 +540,8 @@ impl Reader<'_> {
         for (attribute, expression) in written {
             match attribute {
                 "invisible" | "readonly" | "required" | "column_invisible" | "context" => {
-                    push(expression_names(expression), None, attribute);
+                    push(names_only(expression_names(expression)), None, attribute);
+                    push(expression_keys(expression), None, attribute);
                 }
                 "domain" | "filter_domain" => {
                     let (fields, mut names) = domain_names(expression);
@@ -549,9 +555,10 @@ impl Reader<'_> {
                         .then_some(field.as_ref())
                         .flatten();
                     if comodel.is_some() || !node.has_tag_name("attribute") {
-                        push(fields, comodel, attribute);
+                        push(names_only(fields), comodel, attribute);
+                        push(domain_keys(expression), comodel, attribute);
                     }
-                    push(names, None, attribute);
+                    push(names_only(names), None, attribute);
                 }
                 _ => {}
             }
@@ -632,8 +639,7 @@ fn key_value<'a>(field: Node<'a, '_>) -> Option<&'a str> {
         }
         None => field.text()?,
     };
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-    (!value.is_empty() && value.len() <= 64 && value.chars().all(plain)).then_some(value)
+    crate::source::is_key(value).then_some(value)
 }
 
 /// The x2many fields an XPath expression goes into, outermost first:
@@ -728,6 +734,61 @@ fn field_names(dotted: Vec<String>) -> Vec<String> {
         }
     }
     names
+}
+
+fn names_only(names: Vec<String>) -> Vec<(String, Option<String>)> {
+    names.into_iter().map(|name| (name, None)).collect()
+}
+
+/// The fields an expression compares with one plain string only, and that
+/// string: `state != 'done'`, but not `state in ('sale', 'done')`.
+fn expression_keys(expression: &str) -> Vec<(String, Option<String>)> {
+    struct Keys(Vec<(String, Option<String>)>);
+    impl Visitor<'_> for Keys {
+        fn visit_expr(&mut self, expr: &Expr) {
+            if let Expr::Compare(compare) = expr {
+                for (index, op) in compare.ops.iter().enumerate() {
+                    let (left, right) = (&compare.operands[index], &compare.operands[index + 1]);
+                    let value = match op {
+                        CmpOp::Eq | CmpOp::NotEq => plain(right),
+                        CmpOp::In | CmpOp::NotIn => match elements(right).as_slice() {
+                            [one] => plain(one),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let mut dotted = Vec::new();
+                    contextual_values(left, &mut dotted);
+                    if let (Some(value), [name]) = (value, field_names(dotted).as_slice()) {
+                        self.0.push((name.clone(), Some(value.to_string())));
+                    }
+                }
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut keys = Keys(Vec::new());
+    if expression.contains(['\'', '"'])
+        && let Ok(parsed) = parse_expression(expression.trim())
+    {
+        keys.visit_expr(&parsed.syntax().body);
+    }
+    keys.0
+}
+
+/// The same for the conditions of a domain: `('state', '=', 'done')`.
+fn domain_keys(domain: &str) -> Vec<(String, Option<String>)> {
+    let Ok(parsed) = parse_expression(domain.trim()) else {
+        return Vec::new();
+    };
+    elements(&parsed.syntax().body)
+        .into_iter()
+        .filter_map(|condition| {
+            let parts = elements(condition);
+            let value = domain_key(&parts)?;
+            Some((literal(parts[0])?.to_string(), Some(value.to_string())))
+        })
+        .collect()
 }
 
 /// The fields a domain filters on (the first element of each leaf, when a

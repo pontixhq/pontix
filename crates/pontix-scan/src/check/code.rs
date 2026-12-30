@@ -16,7 +16,7 @@ use pontix_index::registry::{Xmlid, qualified};
 use pontix_index::{Lookup, Module};
 use pontix_parsers::parse_python;
 
-use super::{Checker, JSON_ROUTE, find_method_in, method_defs, model_classes};
+use super::{Checker, JSON_ROUTE, Side, find_method_in, method_defs, model_classes};
 
 /// How many methods deep Pontix follows what a method returns: a helper
 /// returning what another helper returns, and so on.
@@ -26,7 +26,9 @@ const RETURN_DEPTH: usize = 8;
 /// few common names, such as `name` and `company_id`, fit many models.
 const PREPARED_KEYS: usize = 5;
 use crate::path::{MAGIC_FIELDS, Walk, lookup, reach, walk};
-use crate::{ApiUse, ConfigKindChange, ConfigRead, Evidence, ModelUse, PathUse, Problem, Since};
+use crate::{
+    ApiUse, ConfigKindChange, ConfigRead, Evidence, KeyUse, ModelUse, PathUse, Problem, Since,
+};
 
 impl Checker<'_, '_, '_, '_> {
     /// What the module's functions, non-model classes and tests use.
@@ -163,6 +165,21 @@ impl Checker<'_, '_, '_, '_> {
         };
         if matches!(found.how, CodeUse::Base64Bytes | CodeUse::Base64Decoded) {
             return self.binary_value(&start, &found.path, found.how, &found.location);
+        }
+        if let CodeUse::KeySet | CodeUse::KeyCompared = found.how {
+            let Some((value, path)) = found.path.split_last() else {
+                return;
+            };
+            let how = match found.how {
+                CodeUse::KeySet => KeyUse::Set,
+                _ => KeyUse::Compared,
+            };
+            let how = if in_tests {
+                KeyUse::Test(Box::new(how))
+            } else {
+                how
+            };
+            return self.key_path(&start, path, value, how, &found.location);
         }
         let is_key = matches!(
             found.how,
@@ -340,7 +357,8 @@ impl Checker<'_, '_, '_, '_> {
     /// with a field for every key its definitions outside this module
     /// return, and the same one in both versions.
     fn prepared(&self, own: &ModelName, method: &str) -> Option<ModelName> {
-        let fits = |models, scope| {
+        let fits = |version: &Side<'_, '_>, scope| {
+            let models = &version.models;
             let keys: BTreeSet<&str> = method_defs(models, own, method, scope)
                 .into_iter()
                 .filter(|(module, _)| *module != self.module)
@@ -351,15 +369,17 @@ impl Checker<'_, '_, '_, '_> {
             if keys.len() < PREPARED_KEYS {
                 return None;
             }
-            let mut fitting = models.iter().filter(|(_, view)| {
-                keys.iter()
-                    .all(|key| lookup(view, &FieldName::new(*key), scope).is_some())
+            let mut fitting = models.iter().filter(|(model, view)| {
+                version.defines(model, scope)
+                    && keys
+                        .iter()
+                        .all(|key| lookup(view, &FieldName::new(*key), scope).is_some())
             });
             let (model, _) = fitting.next()?;
             fitting.next().is_none().then(|| model.clone())
         };
-        let model = fits(&self.versions.source.models, self.scope.0)?;
-        (fits(&self.versions.target.models, self.scope.1).as_ref() == Some(&model)).then_some(model)
+        let model = fits(&self.versions.source, self.scope.0)?;
+        (fits(&self.versions.target, self.scope.1).as_ref() == Some(&model)).then_some(model)
     }
 
     /// The model of what a framework function returns, in the source.
@@ -589,6 +609,28 @@ impl Checker<'_, '_, '_, '_> {
     fn code_model(&mut self, model: &ModelName, how: ModelUse, at: &Location) {
         if self.versions.source.defines(model, self.scope.0) {
             self.model(model, how, at);
+        }
+    }
+
+    /// A key of the selection field `path` ends with, on the model the same
+    /// path reaches in both versions.
+    pub(super) fn key_path(
+        &mut self,
+        start: &ModelName,
+        path: &[String],
+        value: &str,
+        how: KeyUse,
+        at: &Location,
+    ) {
+        let Some((field, before)) = path.split_last() else {
+            return;
+        };
+        let (source, target) = (&self.versions.source, &self.versions.target);
+        let Some(model) = reach(&source.models, self.scope.0, start, before) else {
+            return;
+        };
+        if reach(&target.models, self.scope.1, start, before).as_ref() == Some(&model) {
+            self.selection_key(&model, &FieldName::new(field.as_str()), value, how, at);
         }
     }
 

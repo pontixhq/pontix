@@ -457,17 +457,17 @@ pub enum Problem {
         /// never run on the way from there.
         may_run: bool,
     },
-    /// A data record sets a selection field to a key the target no longer
-    /// accepts.
+    /// The module writes a key the target no longer accepts to a selection
+    /// field, or compares the field with it.
     SelectionValueGone {
-        /// The record's model.
+        /// The field's model.
         model: ModelName,
         /// The selection field.
         field: FieldName,
-        /// The key it sets.
+        /// The key.
         value: String,
-        /// The record's external id, empty when it has none.
-        record: String,
+        /// How the module uses it.
+        how: KeyUse,
         /// The keys the target accepts.
         accepted: Vec<String>,
     },
@@ -716,6 +716,23 @@ pub enum ConfigRead {
     Item,
     /// `config.get("key", default)`: the default when the key is not there.
     Get,
+}
+
+/// How a module uses the key of a selection field.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum KeyUse {
+    /// A data record sets it: the record's external id, empty when it has
+    /// none.
+    Record(String),
+    /// An expression of a view compares the field with it alone: the view's
+    /// external id and the attribute.
+    View(String, String),
+    /// Python code writes it.
+    Set,
+    /// Python code compares the field with it alone.
+    Compared,
+    /// Either, in the module's tests.
+    Test(Box<KeyUse>),
 }
 
 /// How a module uses a framework name or a method of a model.

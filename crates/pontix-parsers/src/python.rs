@@ -4,7 +4,7 @@
 //! models. Whatever cannot be read with certainty becomes a [`Diagnostic`]
 //! carrying the source text exactly as written.
 
-mod code;
+pub(crate) mod code;
 mod config;
 mod field;
 pub mod framework;
@@ -424,7 +424,7 @@ impl Reader<'_> {
                     },
                     values: helpers
                         .get(def.name.as_str())
-                        .map(|keys| keys.iter().map(|(key, _)| key.clone()).collect())
+                        .map(|keys| keys.iter().map(|key| key.name.clone()).collect())
                         .unwrap_or_default(),
                     returns: {
                         let context = Context {

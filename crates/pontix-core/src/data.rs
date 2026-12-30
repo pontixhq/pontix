@@ -141,6 +141,9 @@ pub struct ArchField {
     /// `domain`: Odoo checks those names against the model too. `None` for
     /// a `<field>` element.
     pub attribute: Option<String>,
+    /// The one plain string that expression compares it with, in an entry
+    /// of its own: `state != 'done'`.
+    pub compared: Option<String>,
     /// Where the element is.
     pub location: Location,
 }
