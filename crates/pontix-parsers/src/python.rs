@@ -8,6 +8,7 @@ mod code;
 mod config;
 mod field;
 pub mod framework;
+mod given;
 mod method;
 mod module_level;
 
@@ -421,6 +422,10 @@ impl Reader<'_> {
                     } else {
                         Vec::new()
                     },
+                    values: helpers
+                        .get(def.name.as_str())
+                        .map(|keys| keys.iter().map(|(key, _)| key.clone()).collect())
+                        .unwrap_or_default(),
                     returns: {
                         let context = Context {
                             owner: Owner::Model,

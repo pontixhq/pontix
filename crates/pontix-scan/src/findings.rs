@@ -512,7 +512,9 @@ fn classify(issue: &Issue, version: OdooVersion) -> Classified {
                 rename_to: format!("{}.{}", renamed.to.0, renamed.to.1),
                 confidence: renamed.confidence,
             }),
-            severity: matches!(how, PathUse::Test(_)).then_some(Severity::Warning),
+            // A key only tested for is never there: that branch goes silent.
+            severity: matches!(how, PathUse::Test(_) | PathUse::Code(CodeUse::ValuesRead))
+                .then_some(Severity::Warning),
             // A low rename is a hint, not a rename: the field is reported
             // as gone, with the hint attached.
             ..plain(
@@ -1142,6 +1144,7 @@ fn code_use(how: CodeUse) -> &'static str {
     match how {
         CodeUse::Attribute => "attribute",
         CodeUse::Values => "values written",
+        CodeUse::ValuesRead | CodeUse::ValuesItem => "values read",
         CodeUse::Domain => "domain",
         CodeUse::FieldString => "field name in a string",
         CodeUse::Call | CodeUse::OrmCall => "method call",

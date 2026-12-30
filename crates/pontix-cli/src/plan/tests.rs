@@ -774,6 +774,60 @@ fn members_of_the_registry_and_the_request_are_checked() {
 }
 
 #[test]
+fn keys_of_values_are_checked_on_the_model_they_are_for() {
+    let trees = Trees::new();
+    for (version, gone, keys) in [
+        (
+            "18",
+            "    group = fields.Char()\n    note = fields.Char()\n",
+            "'group': 1, 'note': 2",
+        ),
+        ("19", "", "'d': 1, 'e': 2"),
+    ] {
+        trees.write(
+            &format!("core{version}/odoo/addons/base/models.py"),
+            &format!(
+                "class Move(models.Model):\n    _name = 'stock.move'\n    a = fields.Char()\n    b = fields.Char()\n    c = fields.Char()\n    d = fields.Char()\n    e = fields.Char()\n{gone}class Lot(models.Model):\n    _name = 'stock.lot'\n    a = fields.Char()\n    b = fields.Char()\nclass Rule(models.Model):\n    _name = 'stock.rule'\n    def _move_values(self):\n        return {{'a': 1, 'b': 2, 'c': 3, {keys}}}\n    def _few_values(self):\n        return {{'a': 1, 'b': 2}}\n"
+            ),
+        );
+    }
+    trees.write(
+        "custom/my_partner/models.py",
+        "class Rule(models.Model):\n    _inherit = 'stock.rule'\n    def _move_values(self):\n        vals = super()._move_values()\n        vals['mine'] = vals['group']\n        vals['note'] = 'x'\n        return vals\n    def _few_values(self):\n        vals = super()._few_values()\n        vals['note'] = 'x'\n        return vals\nclass Move(models.Model):\n    _inherit = 'stock.move'\n    def write(self, vals):\n        if 'group' in vals:\n            vals['a'] = 1\n        return super().write(vals)\n",
+    );
+    let args = PlanArgs {
+        format: Format::Json,
+        ..trees.args()
+    };
+    let (json, _) = plan(&args, false).expect("a report");
+    let report: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    let mut found: Vec<String> = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| finding["code"] == "PTX-F201")
+        .map(|finding| {
+            format!(
+                "{} {} {}",
+                finding["severity"].as_str().unwrap_or_default(),
+                finding["subject"].as_str().unwrap_or_default(),
+                finding["locations"][0]["line"]
+            )
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            // `vals['group']` is a `KeyError`; `'group' in vals` is never true.
+            "error stock.move.group 5",
+            "error stock.move.note 6",
+            "warning stock.move.group 15",
+        ]
+    );
+}
+
+#[test]
 fn a_domain_names_the_field_it_belongs_to() {
     let trees = Trees::new();
     for (version, fax) in [("18", "\n    fax = fields.Char()"), ("19", "")] {

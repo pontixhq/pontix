@@ -2121,7 +2121,7 @@ pub(super) fn method_defs<'a>(
     model: &ModelName,
     method: &str,
     scope: Scope<'_>,
-) -> Vec<&'a MethodDef> {
+) -> Vec<(&'a ModuleName, &'a MethodDef)> {
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     let mut pending = vec![model.clone()];
@@ -2138,7 +2138,7 @@ pub(super) fn method_defs<'a>(
                     .by_module
                     .iter()
                     .filter(|(module, _)| scope.has(module))
-                    .map(|(_, def)| *def),
+                    .map(|(module, def)| (*module, *def)),
             );
         }
         pending.extend(view.parents.iter().cloned());

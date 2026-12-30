@@ -407,7 +407,7 @@ The severity is the one a finding gets when the upgrade causes it.
 | PTX-M102 | error | A model the module uses is probably merged or renamed (with a suggestion). |
 | PTX-M103 | error | A model the module defines now also exists in core. |
 | PTX-M104 | warning | A model class sets `_sql_constraints`, which 19.0 no longer reads: Odoo logs a warning and sets up none of those constraints. Declare each as `models.Constraint`. |
-| PTX-F201 | error | A field the module refers to is gone (a `low` rename hint may be attached). |
+| PTX-F201 | error | A field the module refers to is gone (a `low` rename hint may be attached). A warning where the code only looks for its key in values (`vals.get("group_id")`, `"group_id" in vals`): nothing fails, but the key never comes. |
 | PTX-F202 | error | A field the module refers to is probably renamed (a `high` or `medium` suggestion). |
 | PTX-F203 | error | A core field the module declares again has another type. |
 | PTX-F205 | warning | A core field the module declares again is gone from core: it is now a field of its own. |
@@ -478,7 +478,12 @@ The severity is the one a finding gets when the upgrade causes it.
   (`TestStockCommon` in `odoo.addons.stock.tests.common`); the keys of values passed to `create`, `write`, `copy`
   and `Command`s, also when a local name holds them (`vals = {...}`,
   `vals.update(...)`, `vals["key"] = ...`) or a method of the same class
-  returns them (`create(self._prepare_values())`); the fields of a
+  returns them (`create(self._prepare_values())`); the keys a `create` or
+  `write` reads from the values it is given, and those an override reads
+  from or adds to the values `super()` prepares
+  (`_get_stock_move_values`): Pontix takes the model to be the only one
+  with a field for every key Odoo returns there, at least five, in both
+  versions, and says nothing when there is no such model; the fields of a
   field definition's `domain=` on its comodel, written as a list or as a
   string that holds one (a callable domain is left alone); framework imports and calls (`odoo.fields.first`,
   `odoo.osv`, `BaseModel` methods, and `BaseModel` attributes read

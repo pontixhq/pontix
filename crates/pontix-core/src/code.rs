@@ -22,6 +22,10 @@ pub enum CodeRoot {
     Comodel(Box<(ModelName, FieldName)>),
     /// `env.ref("module.xmlid")`: the record with that external id.
     Xmlid(String),
+    /// The values the method of this name prepares, in an override of it
+    /// that gets them from `super()`: `_get_stock_move_values`. The model
+    /// they are for is the one that has a field for each of their keys.
+    Prepared(String),
     /// A name of the Odoo framework, written in full, such as
     /// `odoo.tools.ormcache_context`. Its path is always empty.
     Framework(String),
@@ -92,6 +96,12 @@ pub enum CodeUse {
     /// A key of the values passed to `create`, `write`, `new`, `update`,
     /// `copy` or `Command.create`.
     Values,
+    /// A key read from values the method is given, in a way that allows for
+    /// its absence: `vals.get("name")`, `"name" in vals`.
+    ValuesRead,
+    /// A key taken from values the method is given that it never tests for:
+    /// `vals["name"]`, a `KeyError` when it is not there.
+    ValuesItem,
     /// The field path of a domain condition, as in
     /// `search([("partner_id.name", "=", x)])`.
     Domain,

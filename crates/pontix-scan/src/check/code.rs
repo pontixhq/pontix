@@ -6,6 +6,8 @@
 //! in the version upgraded from. Anything else may be a Python attribute
 //! Pontix cannot see, and is left alone.
 
+use std::collections::BTreeSet;
+
 use pontix_core::{
     CodeRef, CodeRoot, CodeUse, FieldName, FieldType, Location, ModelName, ModuleName, Records,
     Returned, ServerCode,
@@ -19,6 +21,10 @@ use super::{Checker, JSON_ROUTE, find_method_in, method_defs, model_classes};
 /// How many methods deep Pontix follows what a method returns: a helper
 /// returning what another helper returns, and so on.
 const RETURN_DEPTH: usize = 8;
+
+/// How many keys a method's values need before their model is certain: a
+/// few common names, such as `name` and `company_id`, fit many models.
+const PREPARED_KEYS: usize = 5;
 use crate::path::{MAGIC_FIELDS, Walk, lookup, reach, walk};
 use crate::{ApiUse, ConfigKindChange, ConfigRead, Evidence, ModelUse, PathUse, Problem, Since};
 
@@ -133,6 +139,10 @@ impl Checker<'_, '_, '_, '_> {
             }
             CodeRoot::Model(model) => model.clone(),
             CodeRoot::Comodel(field) => field.0.clone(),
+            CodeRoot::Prepared(method) => match own.and_then(|own| self.prepared(own, method)) {
+                Some(model) => model,
+                None => return,
+            },
             CodeRoot::Xmlid(xmlid) => {
                 let id = qualified(self.module, xmlid);
                 match self.versions.source.xmlids.get(&id) {
@@ -154,7 +164,13 @@ impl Checker<'_, '_, '_, '_> {
         if matches!(found.how, CodeUse::Base64Bytes | CodeUse::Base64Decoded) {
             return self.binary_value(&start, &found.path, found.how, &found.location);
         }
-        if let Some((model, member, index)) = self.member_read(&start, &found.path, found.how) {
+        let is_key = matches!(
+            found.how,
+            CodeUse::Values | CodeUse::ValuesRead | CodeUse::ValuesItem
+        );
+        if !is_key
+            && let Some((model, member, index)) = self.member_read(&start, &found.path, found.how)
+        {
             // Read before the name this starts from was bound, as in
             // `context.get()` after `context = self._context`: said there.
             if index < found.written_from {
@@ -276,7 +292,7 @@ impl Checker<'_, '_, '_, '_> {
         let start = self.records_root(own, &returned.records.root, depth)?;
         let on = reach(models, self.scope.0, &start, &returned.records.path)?;
         let mut found: Option<ModelName> = None;
-        for def in method_defs(models, &on, &returned.method, self.scope.0) {
+        for (_, def) in method_defs(models, &on, &returned.method, self.scope.0) {
             let records = def.returns.as_ref()?;
             if calls_itself(records, &returned.method) {
                 continue;
@@ -316,8 +332,34 @@ impl Checker<'_, '_, '_, '_> {
             }
             CodeRoot::Returned(returned) => self.returned(own, returned, depth),
             CodeRoot::Called(function) => self.called(function),
-            CodeRoot::Framework(_) | CodeRoot::Config => None,
+            CodeRoot::Prepared(_) | CodeRoot::Framework(_) | CodeRoot::Config => None,
         }
+    }
+
+    /// The model the values a method of `own` prepares are for: the only one
+    /// with a field for every key its definitions outside this module
+    /// return, and the same one in both versions.
+    fn prepared(&self, own: &ModelName, method: &str) -> Option<ModelName> {
+        let fits = |models, scope| {
+            let keys: BTreeSet<&str> = method_defs(models, own, method, scope)
+                .into_iter()
+                .filter(|(module, _)| *module != self.module)
+                .flat_map(|(_, def)| &def.values)
+                .map(String::as_str)
+                .filter(|key| MAGIC_FIELDS.iter().all(|(magic, _)| magic != key))
+                .collect();
+            if keys.len() < PREPARED_KEYS {
+                return None;
+            }
+            let mut fitting = models.iter().filter(|(_, view)| {
+                keys.iter()
+                    .all(|key| lookup(view, &FieldName::new(*key), scope).is_some())
+            });
+            let (model, _) = fitting.next()?;
+            fitting.next().is_none().then(|| model.clone())
+        };
+        let model = fits(&self.versions.source.models, self.scope.0)?;
+        (fits(&self.versions.target.models, self.scope.1).as_ref() == Some(&model)).then_some(model)
     }
 
     /// The model of what a framework function returns, in the source.

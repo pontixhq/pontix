@@ -12,12 +12,13 @@ use std::collections::{HashMap, HashSet};
 use pontix_core::{CodeRef, CodeRoot, CodeUse, FieldName, ModelName, Records, Returned};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
 use ruff_python_ast::{
-    BoolOp, Comprehension, Expr, ExprAttribute, ExprCall, ExprContext, ExprLambda, Operator, Stmt,
-    StmtClassDef, StmtFunctionDef,
+    BoolOp, CmpOp, Comprehension, Expr, ExprAttribute, ExprCall, ExprContext, ExprLambda, Operator,
+    Stmt, StmtClassDef, StmtFunctionDef,
 };
 use ruff_python_parser::parse_expression;
 use ruff_text_size::{Ranged, TextSize};
 
+use super::given::{Given, given};
 use super::method::is_staticmethod;
 use crate::source::SourceFile;
 
@@ -552,6 +553,8 @@ struct Code<'a, 's> {
     /// Where expressions start whose value is only tested: in a condition
     /// or on the right of `in`.
     tested: HashSet<TextSize>,
+    /// The values a model's method is given.
+    given: Given,
     /// What was found, with where it starts.
     out: Vec<(TextSize, CodeRef)>,
 }
@@ -596,6 +599,10 @@ impl<'a, 's> Code<'a, 's> {
             returns: context.returns,
             forms: HashSet::new(),
             tested: tested(&def.body),
+            given: match owner {
+                Owner::Model => given(def),
+                Owner::Plain(_) | Owner::Function => Given::default(),
+            },
             out: Vec::new(),
         }
     }
@@ -614,6 +621,7 @@ impl<'a, 's> Code<'a, 's> {
             returns: context.returns,
             forms: HashSet::new(),
             tested: HashSet::new(),
+            given: Given::default(),
             out: Vec::new(),
         }
     }
@@ -992,6 +1000,7 @@ impl<'a, 's> Code<'a, 's> {
     /// Visits `expr`; `chained` is true when it is part of a longer chain of
     /// fields that is reported whole.
     fn expr(&mut self, expr: &Expr, chained: bool) {
+        self.given_key(expr);
         match expr {
             Expr::Attribute(attribute) => {
                 let ty = self.attribute(attribute);
@@ -1287,6 +1296,80 @@ impl<'a, 's> Code<'a, 's> {
             field_path.push(key.clone());
             self.emit_from(root.clone(), field_path, CodeUse::Values, *at, path.len());
         }
+    }
+
+    /// A key read from or written to values the method is given.
+    fn given_key(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Subscript(subscript) => {
+                if let Some(root) = self.given_root(&subscript.value) {
+                    let how = match subscript.ctx {
+                        ExprContext::Store => CodeUse::Values,
+                        _ => CodeUse::ValuesItem,
+                    };
+                    self.key(root, &subscript.slice, how);
+                }
+            }
+            Expr::Compare(compare) => {
+                for (index, op) in compare.ops.iter().enumerate() {
+                    if matches!(op, CmpOp::In | CmpOp::NotIn)
+                        && let Some(root) = self.given_root(&compare.operands[index + 1])
+                    {
+                        self.key(root, &compare.operands[index], CodeUse::ValuesRead);
+                    }
+                }
+            }
+            Expr::Call(call) => {
+                let Expr::Attribute(func) = &*call.func else {
+                    return;
+                };
+                let (Some(root), arguments) = (self.given_root(&func.value), &call.arguments)
+                else {
+                    return;
+                };
+                let how = match (func.attr.as_str(), arguments.args.len()) {
+                    ("get", _) | ("pop", 2) => CodeUse::ValuesRead,
+                    ("pop", _) => CodeUse::ValuesItem,
+                    ("setdefault", _) => CodeUse::Values,
+                    ("update", _) => {
+                        for argument in &arguments.args {
+                            self.values(argument, &root, &[]);
+                        }
+                        for keyword in &arguments.keywords {
+                            if let Some(name) = &keyword.arg {
+                                let path = vec![name.as_str().to_string()];
+                                self.emit(root.clone(), path, CodeUse::Values, keyword.start());
+                            }
+                        }
+                        return;
+                    }
+                    _ => return,
+                };
+                if let Some(first) = arguments.args.first() {
+                    self.key(root, first, how);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whose values `expr` holds, when it is a name of [`Given`].
+    fn given_root(&self, expr: &Expr) -> Option<CodeRoot> {
+        match expr {
+            Expr::Name(name) => self.given.names.get(name.id.as_str()).cloned(),
+            _ => None,
+        }
+    }
+
+    fn key(&mut self, root: CodeRoot, key: &Expr, how: CodeUse) {
+        let Some(field) = literal(key) else {
+            return;
+        };
+        let how = match how {
+            CodeUse::ValuesItem if self.given.tested.contains(field) => CodeUse::ValuesRead,
+            how => how,
+        };
+        self.emit(root, vec![field.to_string()], how, key.start());
     }
 
     /// The field paths of the conditions of a literal domain.
@@ -1791,7 +1874,7 @@ fn return_values<'e>(body: &'e [Stmt], values: &mut Vec<&'e Expr>) {
     }
 }
 
-fn literal(expr: &Expr) -> Option<&str> {
+pub(super) fn literal(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::StringLiteral(literal) => Some(literal.value.to_str()),
         _ => None,
@@ -1836,6 +1919,7 @@ mod tests {
             CodeRoot::Model(model) => model.to_string(),
             CodeRoot::Comodel(field) => format!("{} of {}", field.0, field.1),
             CodeRoot::Xmlid(xmlid) => format!("ref({xmlid})"),
+            CodeRoot::Prepared(method) => format!("{method}()"),
             CodeRoot::Returned(inner) => returned_text(inner),
             CodeRoot::Framework(name) => name.clone(),
             CodeRoot::Called(function) => format!("{function}()"),
@@ -1854,6 +1938,7 @@ mod tests {
                     CodeRoot::Model(model) => model.to_string(),
                     CodeRoot::Comodel(field) => format!("{} of {}", field.0, field.1),
                     CodeRoot::Xmlid(xmlid) => format!("ref({xmlid})"),
+                    CodeRoot::Prepared(method) => format!("{method}()"),
                     CodeRoot::Framework(name) => name.clone(),
                     CodeRoot::Config => "config".to_string(),
                     CodeRoot::Returned(returned) => returned_text(returned),
@@ -1862,6 +1947,8 @@ mod tests {
                 let how = match r.how {
                     CodeUse::Attribute => "attr",
                     CodeUse::Values => "vals",
+                    CodeUse::ValuesRead => "vals-read",
+                    CodeUse::ValuesItem => "vals-item",
                     CodeUse::Domain => "domain",
                     CodeUse::FieldString => "string",
                     CodeUse::Call => "call",
@@ -2136,6 +2223,9 @@ mod tests {
         assert_eq!(
             refs,
             [
+                // On what `super()` prepares, too.
+                "_prepare_extra():origin vals 11",
+                "_prepare_extra():note vals 12",
                 // Each key where it is written, in the helper.
                 "stock.move:name vals 6",
                 "stock.move:product_uom vals 7",
@@ -2148,6 +2238,64 @@ mod tests {
                 "stock.quant: attr 22",
                 "stock.lot: attr 23",
             ]
+        );
+    }
+
+    #[test]
+    fn keys_of_values_a_method_is_given_are_read() {
+        let keys = |lines: &[&str]| -> Vec<String> {
+            model_refs(lines)
+                .into_iter()
+                .filter(|found| found.contains("vals"))
+                .collect()
+        };
+        assert_eq!(
+            keys(&[
+                "from odoo import models",
+                "class Move(models.Model):",
+                "    _inherit = 'stock.move'",
+                "    def create(self, vals_list):",
+                "        for index, vals in enumerate(vals_list):",
+                "            if vals.get('group_id'):",
+                "                self.check(vals['group_id'])",
+                "            vals['name'] = vals['origin']",
+                "        return super().create(vals_list)",
+                "    def write(self, vals):",
+                "        copied = dict(vals)",
+                "        copied.pop('state')",
+                "        copied.update({'date': 1}, note=2)",
+                "        return 'priority' in vals",
+            ]),
+            [
+                "self:group_id vals-read 6",
+                "self:group_id vals-read 7",
+                "self:name vals 8",
+                "self:origin vals-item 8",
+                "self:state vals-item 12",
+                "self:date vals 13",
+                "self:note vals 13",
+                "self:priority vals-read 14",
+            ]
+        );
+        // What `super()` prepares; and names that may hold something else.
+        assert_eq!(
+            keys(&[
+                "from odoo import models",
+                "class Rule(models.Model):",
+                "    _inherit = 'stock.rule'",
+                "    def _get_stock_move_values(self, product):",
+                "        vals = super()._get_stock_move_values(product)",
+                "        vals['name'] = product.name",
+                "        other = super()._get_other(product)",
+                "        other['name'] = 1",
+                "        return vals",
+                "    def write(self, vals):",
+                "        vals = self._clean(vals)",
+                "        return vals['name']",
+                "    def _prepare(self, vals):",
+                "        return vals['name']",
+            ]),
+            ["_get_stock_move_values():name vals 6"]
         );
     }
 

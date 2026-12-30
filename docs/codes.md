@@ -138,6 +138,10 @@ Open the place in the evidence and see how core gets the value now. Common
 answers: the field moved to another model, became a computed value, or the
 feature was dropped. A suggestion marked `low` is only a hint.
 
+A warning on `vals.get("group_id")` or `"group_id" in vals` means nothing
+fails there: the key never comes, so that branch no longer runs. Read what
+replaced the field, or delete the branch.
+
 ## PTX-F202: A field was probably renamed
 
 Rename it wherever the finding lists it: Python, views, domains and reports.

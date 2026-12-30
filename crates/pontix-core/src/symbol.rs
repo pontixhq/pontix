@@ -228,6 +228,10 @@ pub struct MethodDef {
     ///
     /// [`CodeRoot::Own`]: crate::CodeRoot::Own
     pub returns: Option<Records>,
+    /// The keys of the values dict it returns: a dict literal, or a name it
+    /// fills. Keys it only gets elsewhere, such as from `super()`, are not
+    /// among them.
+    pub values: Vec<String>,
     /// What the method does, as a fingerprint of its decorators, parameter
     /// names and defaults, and body. Formatting, comments, the docstring and
     /// type annotations do not count. Two definitions with the same

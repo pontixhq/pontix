@@ -344,6 +344,7 @@ mod tests {
             single_vals: None,
             created_reads: Vec::new(),
             returns: None,
+            values: Vec::new(),
             fingerprint,
             location: at("models.py", line),
         }

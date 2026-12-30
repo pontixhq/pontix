@@ -58,6 +58,7 @@ fn method(file: &str, name: &str, params: &[&str], fingerprint: u64, line: u32) 
         single_vals: None,
         created_reads: Vec::new(),
         returns: None,
+        values: Vec::new(),
         fingerprint,
         location: at(file, line),
     }
@@ -2440,6 +2441,7 @@ fn search_methods_that_wait_for_operators_the_target_no_longer_passes_are_warnin
         model.methods.push(MethodDef {
             signals_unsupported: true,
             returns: None,
+            values: Vec::new(),
             ..search("_search_is_done", &[("=", 121)], 120)
         });
     }
