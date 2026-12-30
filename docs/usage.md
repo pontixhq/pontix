@@ -461,7 +461,8 @@ The severity is the one a finding gets when the upgrade causes it.
   actions, scheduled actions and automations a data file declares (read
   as records of its `model_id`: `model`, `record`, `records`): fields and
   models reached through
-  `self`, `self.env[...]`, `env.ref(...)`, `Form(...)`, comprehensions and
+  `self`, `self.env[...]`, `request.env[...]` in a controller,
+  `env.ref(...)`, `Form(...)`, comprehensions and
   local variables (values written in a list comprehension, such as
   `[(0, 0, {...}) for p in products]`, included), and through what a method returns
   (`seller = product._select_seller()`, a test helper returning

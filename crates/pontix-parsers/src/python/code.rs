@@ -77,6 +77,9 @@ const CURSOR: &str = "odoo.sql_db.Cursor";
 /// The class of `env`.
 const ENVIRONMENT: &str = "odoo.api.Environment";
 
+/// The request a controller serves, whose `env` is an environment.
+const REQUEST: &str = "odoo.http.request";
+
 /// Attributes of the environment that are records.
 const ENV_RECORDS: [(&str, &str); 3] = [
     ("companies", "res.company"),
@@ -573,12 +576,20 @@ impl<'a, 's> Code<'a, 's> {
                 .as_deref()
                 .map(|receiver| (receiver, context.helpers)),
         );
+        // A parameter hides the import of the same name: `def x(self, request)`.
+        let vars = def
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name().as_str())
+            .filter(|name| context.aliases.contains_key(*name))
+            .map(|name| (name.to_string(), None))
+            .collect();
         Self {
             source,
             owner,
             aliases: context.aliases,
             receiver,
-            vars: HashMap::new(),
+            vars,
             scopes: Vec::new(),
             helpers: context.helpers,
             dict_vars,
@@ -858,6 +869,7 @@ impl<'a, 's> Code<'a, 's> {
                     Owner::Model | Owner::Function => None,
                 }
             }
+            Ty::Framework(full) if full == REQUEST && attr == "env" => Some(Ty::Env),
             Ty::Framework(full) => Some(Ty::Framework(format!("{full}.{attr}"))),
         }
     }
@@ -2233,6 +2245,33 @@ mod tests {
                 "res.partner: attr 2",
                 "res.partner:ref domain 2",
                 "res.partner:ref vals 2",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_controller_reaches_models_through_the_request() {
+        let refs = other_refs(&[
+            "from odoo import http",
+            "from odoo.http import request",
+            "class Portal(http.Controller):",
+            "    def home(self, **post):",
+            "        request.env['res.partner'].sudo().create({'mobile': post})",
+            "        return http.request.env.user.groups_id",
+            "    def other(self, request):",
+            "        return request.env['res.partner'].mobile",
+        ]);
+        let models: Vec<&str> = refs
+            .iter()
+            .map(String::as_str)
+            .filter(|found| found.starts_with("res."))
+            .collect();
+        assert_eq!(
+            models,
+            [
+                "res.partner: attr 5",
+                "res.partner:mobile vals 5",
+                "res.users:groups_id attr 6",
             ]
         );
     }
