@@ -31,7 +31,7 @@ cargo install --path crates/pontix-cli --locked
 ```
 
 Linux, macOS and Windows (PowerShell, cmd) are covered in
-[docs/usage.md](docs/usage.md#what-you-need), with how to write paths in
+[docs/usage.md](https://github.com/pontixhq/pontix/blob/main/docs/usage.md#what-you-need), with how to write paths in
 each shell.
 
 ## Usage
@@ -67,7 +67,7 @@ does not check yet; no finding does not mean the upgrade is safe.
 
 The full guide — options, how modules and dependencies are checked, the
 text and JSON reports, every PTX code, and the known limitations — is in
-[docs/usage.md](docs/usage.md).
+[docs/usage.md](https://github.com/pontixhq/pontix/blob/main/docs/usage.md).
 
 ## Example
 
@@ -120,7 +120,7 @@ No finding is not the same as safe: test the upgrade on a copy of the database.
 
 `at:` is where the module says it, `evidence:` where Odoo declares it in each
 version. How to read every part of the report, and the JSON form for tools and
-AI agents, is in [docs/usage.md](docs/usage.md#reading-the-text-report).
+AI agents, is in [docs/usage.md](https://github.com/pontixhq/pontix/blob/main/docs/usage.md#reading-the-text-report).
 
 ## What it checks
 
@@ -138,7 +138,7 @@ Pontix looks for each of these before you install:
 
 It also reports what installs but behaves differently, such as values Odoo
 no longer reads and data at risk. Every code is in
-[docs/usage.md](docs/usage.md#ptx-codes).
+[docs/usage.md](https://github.com/pontixhq/pontix/blob/main/docs/usage.md#ptx-codes).
 
 Pontix found that a migration script in OCA's `product_set` was never run by
 Odoo, so packaging data would be dropped on upgrade. The fix was merged in
@@ -150,16 +150,16 @@ Pontix is before 1.0. Exit codes (0, 1, 2) stay as they are, and the JSON
 report carries a `schema_version` that is raised for any change that can break
 a tool reading it. The text report is for people and may change at any time,
 and the meaning of a PTX code can still be narrowed or widened. See
-[Stability](docs/usage.md#stability).
+[Stability](https://github.com/pontixhq/pontix/blob/main/docs/usage.md#stability).
 
 ## License
 
 Pontix is open source in two parts:
 
 - `pontix-core`, `pontix-parsers`, `pontix-index` and `pontix-diff` are under
-  the [Apache License 2.0](LICENSE-APACHE).
+  the [Apache License 2.0](https://github.com/pontixhq/pontix/blob/main/LICENSE-APACHE).
 - `pontix-scan` and `pontix-cli` are under the
-  [Functional Source License 1.1, ALv2 Future License](LICENSE-FSL.md)
+  [Functional Source License 1.1, ALv2 Future License](https://github.com/pontixhq/pontix/blob/main/LICENSE-FSL.md)
   (FSL-1.1-ALv2). You may use, copy, modify and redistribute them for any
   purpose except a *Competing Use*: making them available to others in a
   commercial product or service that substitutes for Pontix or offers the
@@ -178,6 +178,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Security issues: see [SECURITY.md](SECURITY.md).
+Security issues: see [SECURITY.md](https://github.com/pontixhq/pontix/blob/main/SECURITY.md).
 
 "Odoo" is a trademark of Odoo S.A. Pontix is not affiliated with or endorsed by Odoo S.A.

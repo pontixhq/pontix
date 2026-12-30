@@ -1,0 +1,34 @@
+# The pip package: the `pontix` binary in a wheel, so that Python developers
+# need no Rust. There is nothing to import; tools read `--format json`.
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[project]
+name = "pontix"
+description = "See what breaks in your custom Odoo modules before you upgrade."
+readme = "README.md"
+license = "FSL-1.1-ALv2 AND Apache-2.0"
+license-files = ["LICENSE-FSL.md", "LICENSE-APACHE"]
+requires-python = ">=3.8"
+keywords = ["odoo", "upgrade", "migration", "static-analysis"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Framework :: Odoo",
+    "Intended Audience :: Developers",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Quality Assurance",
+]
+# The version is the one in Cargo.toml.
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://pontixhq.github.io/"
+Documentation = "https://pontixhq.github.io/docs/"
+Source = "https://github.com/pontixhq/pontix"
+Issues = "https://github.com/pontixhq/pontix/issues"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "crates/pontix-cli/Cargo.toml"

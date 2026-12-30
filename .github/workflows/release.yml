@@ -1,6 +1,7 @@
-# Builds the pontix binary for each platform when a version tag is pushed,
-# and attaches it to a DRAFT GitHub release. Nothing is public until a
-# maintainer reviews the draft and publishes it by hand.
+# Builds the pontix binary and its pip package for each platform when a
+# version tag is pushed, and attaches them to a DRAFT GitHub release.
+# Nothing is public until a maintainer reviews the draft and publishes it by
+# hand.
 name: Release
 
 on:
@@ -62,6 +63,9 @@ jobs:
             target: x86_64-apple-darwin
             cross: true
     runs-on: ${{ matrix.os }}
+    env:
+      # musl-tools has one name for its compiler; mimalloc needs it.
+      CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -102,6 +106,24 @@ jobs:
             shasum -a 256 "$archive" > "$archive.sha256"
           fi
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      # The same binary as a wheel, for `pip install pontix`. It only joins the
+      # draft: nothing here uploads to PyPI.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      # The static Linux binary runs with glibc and with musl: one wheel says both.
+      - name: Build the wheel
+        run: |
+          pip install maturin==1.17.3
+          maturin build --release --locked --target ${{ matrix.target }} --out wheels ${{ matrix.musl && '--compatibility manylinux2014 musllinux_1_1' || '' }}
+      - name: Smoke test the wheel
+        if: ${{ !matrix.cross }}
+        shell: bash
+        run: |
+          pip install --no-index --find-links wheels pontix
+          out=$(pontix --version)
+          echo "$out"
+          [ "$out" = "pontix ${GITHUB_REF_NAME#v}" ]
       - name: Attach to the draft
         shell: bash
         env:
@@ -109,4 +131,5 @@ jobs:
         run: |
           gh release upload "$GITHUB_REF_NAME" --clobber \
             "${{ steps.package.outputs.archive }}" \
-            "${{ steps.package.outputs.archive }}.sha256"
+            "${{ steps.package.outputs.archive }}.sha256" \
+            wheels/*.whl
