@@ -412,7 +412,7 @@ pub fn xmlids<'a>(installation: &Installation<'a>) -> BTreeMap<String, Xmlid<'a>
                     .or_insert_with(|| Xmlid {
                         model: Some(record.model.clone()),
                         location: record.location.clone(),
-                        view: record.view.as_ref(),
+                        view: record.view.as_deref(),
                         demo: in_demo,
                     });
             }

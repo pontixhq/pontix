@@ -159,8 +159,8 @@ pub fn scan(addons_paths: &[PathBuf], version: OdooVersion) -> Addons {
 /// What [`scan_with`] reads beyond the declarations of each module.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScanOptions<'a> {
-    /// Read method bodies and tests only of the modules in these addons
-    /// paths, written exactly as in the list given to [`scan_with`]. Empty
+    /// Read method bodies, tests and what data files refer to only of the
+    /// modules in these addons paths, written exactly as in the list given to [`scan_with`]. Empty
     /// means every module: [`scan`] reads them all.
     pub read_code_in: &'a [PathBuf],
 }
@@ -329,9 +329,19 @@ fn scan_module(
     );
     let mut data = data_files(root, dir, &manifest, &mut addons.diagnostics);
     if !found.read_code {
-        // Only what the modules being upgraded write is checked.
+        // Only what the modules being upgraded write is checked: of the
+        // others, what they declare is enough.
         for (_, file) in &mut data {
             file.keys = Vec::new();
+            file.refs = Vec::new();
+            file.models = Vec::new();
+            for record in &mut file.records {
+                record.fields = Vec::new();
+                if let Some(view) = &mut record.view {
+                    view.fields = Vec::new();
+                }
+            }
+            file.records.shrink_to_fit();
         }
     }
     for record in data.iter_mut().flat_map(|(_, file)| &mut file.records) {
@@ -935,13 +945,23 @@ mod tests {
             "    def run(self):",
             "        return self.email",
         ]);
+        let view = "<odoo><record id='v' model='ir.ui.view'><field name='model'>res.partner</field>\
+             <field name='inherit_id' ref='base.other'/>\
+             <field name='arch' type='xml'><form><field name='email'/></form></field></record></odoo>";
+        let manifest = "{'name': 'Test', 'data': ['v.xml']}";
         core.module("base", "from . import models\n")
-            .write("base/models.py", model);
+            .write("base/models.py", model)
+            .write("base/__manifest__.py", manifest)
+            .write("base/v.xml", view);
         let custom = Tree::new();
-        custom.module("m", "").write(
-            "m/tests/__init__.py",
-            "def f(env):\n    env['res.partner'].email\n",
-        );
+        custom
+            .module("m", "")
+            .write(
+                "m/tests/__init__.py",
+                "def f(env):\n    env['res.partner'].email\n",
+            )
+            .write("m/__manifest__.py", manifest)
+            .write("m/v.xml", view);
         let paths = [core.path(), custom.path()];
         let options = ScanOptions {
             read_code_in: &paths[1..],
@@ -949,6 +969,20 @@ mod tests {
         let addons = scan_with(&paths, OdooVersion::V19, options);
         assert!(addons.modules[0].models[0].methods[0].code_refs.is_empty());
         assert_eq!(ref_paths(&addons.modules[1].test_refs), ["email", ""]);
+        // Both views can be inherited; only the custom one is checked.
+        let [declared, checked] = [0, 1].map(|index| &addons.modules[index].data[0].1);
+        for file in [declared, checked] {
+            let view = file.records[0].view.as_ref().expect("a view");
+            assert_eq!(view.inherit_id.as_deref(), Some("base.other"));
+            assert!(view.arch.is_some());
+        }
+        let refers = |file: &DataFile| {
+            let record = &file.records[0];
+            let view = record.view.as_ref().expect("a view");
+            [file.refs.len(), record.fields.len(), view.fields.len()]
+        };
+        assert_eq!(refers(declared), [0, 0, 0]);
+        assert_eq!(refers(checked), [1, 3, 1]);
     }
 
     #[test]

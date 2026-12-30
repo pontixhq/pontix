@@ -280,7 +280,7 @@ fn dependencies(versions: &Versions<'_, '_, '_>, issues: &mut Vec<Issue>) {
             .full
             .modules
             .iter()
-            .find(|module| module.manifest_path == diagnostic.location.file)
+            .find(|module| *module.manifest_path == *diagnostic.location.file)
             .filter(|module| versions.upgrading.contains(&module.name))
         else {
             continue;

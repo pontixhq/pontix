@@ -26,5 +26,10 @@ pontix-scan = { path = "../pontix-scan" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 
+# The allocator of musl, which the static Linux binary would use, takes 40%
+# more memory and is slower.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
+
 [dev-dependencies]
 tempfile = "3"

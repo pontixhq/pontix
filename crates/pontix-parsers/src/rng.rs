@@ -210,8 +210,8 @@ mod tests {
         assert!(!group.any);
         assert_eq!(group.attributes["groups"].line.get(), 3);
         assert_eq!(
-            group.attributes["groups"].file,
-            Path::new("odoo/addons/base/rng/common.rng")
+            *group.attributes["groups"].file,
+            *Path::new("odoo/addons/base/rng/common.rng")
         );
         assert!(schema.elements["search"].any);
         assert_eq!(

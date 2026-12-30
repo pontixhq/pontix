@@ -3,13 +3,14 @@
 
 use std::num::NonZeroU32;
 use std::path::Path;
+use std::sync::Arc;
 
 use pontix_core::{Diagnostic, DiagnosticKind, Location};
 use ruff_source_file::LineIndex;
 use ruff_text_size::{TextRange, TextSize};
 
 pub(crate) struct SourceFile<'a> {
-    file: &'a Path,
+    file: Arc<Path>,
     text: &'a str,
     lines: LineIndex,
 }
@@ -17,7 +18,7 @@ pub(crate) struct SourceFile<'a> {
 impl<'a> SourceFile<'a> {
     pub(crate) fn new(file: &'a Path, text: &'a str) -> Self {
         Self {
-            file,
+            file: file.into(),
             text,
             lines: LineIndex::from_source_text(text),
         }
@@ -35,7 +36,10 @@ impl<'a> SourceFile<'a> {
             .ok()
             .and_then(NonZeroU32::new)
             .unwrap_or(NonZeroU32::MAX);
-        Location::new(self.file, line)
+        Location {
+            file: Arc::clone(&self.file),
+            line,
+        }
     }
 
     /// A diagnostic quoting the text of `range`, exactly as written.

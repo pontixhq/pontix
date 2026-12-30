@@ -5,7 +5,9 @@
 use crate::arch::Element;
 use crate::symbol::{FieldName, Location, ModelName};
 
-/// What one XML data file listed in a manifest declares.
+/// What one XML data file listed in a manifest declares. For modules whose
+/// code is not read, only what other modules can use is kept: `models`,
+/// `refs`, `keys` and the fields of records and views are empty.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DataFile {
     /// `<record>`, `<template>` and `<menuitem>` elements, in file order.
@@ -25,8 +27,7 @@ pub struct DataFile {
     /// The Python of server actions, scheduled actions and automations
     /// (`ir.actions.server`, `ir.cron`, `base.automation` records).
     pub server_code: Vec<ServerCode>,
-    /// Field values that may be the key of a selection. Empty for modules
-    /// whose code is not read.
+    /// Field values that may be the key of a selection.
     pub keys: Vec<KeyValue>,
 }
 
@@ -96,7 +97,8 @@ pub struct Record {
     /// The `<field name=...>` elements that set its values.
     pub fields: Vec<(FieldName, Location)>,
     /// The view it declares, for an `ir.ui.view` record or a `<template>`.
-    pub view: Option<View>,
+    /// Boxed: most records are not views, and would hold room for one.
+    pub view: Option<Box<View>>,
     /// Where the element is.
     pub location: Location,
 }

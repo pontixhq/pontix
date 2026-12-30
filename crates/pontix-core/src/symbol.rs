@@ -5,13 +5,15 @@ use crate::code::{CodeRef, Records};
 use crate::field_type::FieldType;
 use std::fmt;
 use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// A position in a source file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Location {
     /// Path of the file, relative to the addons folder it was read from.
-    pub file: PathBuf,
+    /// Shared: a file has thousands of locations.
+    pub file: Arc<Path>,
     /// Line number, starting at 1.
     pub line: NonZeroU32,
 }
@@ -20,7 +22,7 @@ impl Location {
     /// Creates a location from a file path and a line number.
     pub fn new(file: impl Into<PathBuf>, line: NonZeroU32) -> Self {
         Self {
-            file: file.into(),
+            file: Arc::from(file.into()),
             line,
         }
     }

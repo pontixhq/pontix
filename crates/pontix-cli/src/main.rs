@@ -10,6 +10,10 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use pontix_core::OdooVersion;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Predicts what an Odoo upgrade breaks in custom modules, with evidence
 /// from the Odoo source of both versions.
 #[derive(Debug, Parser)]

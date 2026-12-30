@@ -215,7 +215,7 @@ impl Reader<'_> {
                         id,
                         model: ModelName::new("ir.ui.view"),
                         fields: Vec::new(),
-                        view: Some(View {
+                        view: Some(Box::new(View {
                             model: None,
                             inherit_id: inherit_id.map(str::to_string),
                             fields: Vec::new(),
@@ -226,7 +226,7 @@ impl Reader<'_> {
                             priority: child
                                 .attribute("priority")
                                 .and_then(|priority| priority.trim().parse().ok()),
-                        }),
+                        })),
                         location: self.location(child),
                     });
                 }
@@ -289,7 +289,7 @@ impl Reader<'_> {
         };
         let model = ModelName::new(model);
         let mut fields = Vec::new();
-        let mut view = (model.as_str() == "ir.ui.view").then(View::default);
+        let mut view = (model.as_str() == "ir.ui.view").then(Box::<View>::default);
         let mut report: (Option<ModelName>, Option<String>) = (None, None);
         let mut precision = None;
         let runs_code = matches!(
@@ -1089,7 +1089,7 @@ mod tests {
             .data
             .records
             .iter()
-            .filter_map(|record| record.view.as_ref())
+            .filter_map(|record| record.view.as_deref())
             .collect();
         let record = views[0];
         assert!(record.primary);

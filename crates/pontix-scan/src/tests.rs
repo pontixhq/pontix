@@ -843,7 +843,7 @@ fn view(
         id: Some(id.to_string()),
         model: name("ir.ui.view"),
         fields: Vec::new(),
-        view: Some(pontix_core::View {
+        view: Some(Box::new(pontix_core::View {
             model: model.map(ModelName::new),
             inherit_id: inherit.map(str::to_string),
             fields: fields
@@ -858,7 +858,7 @@ fn view(
                 })
                 .collect(),
             ..pontix_core::View::default()
-        }),
+        })),
         location: at(file, line),
     }
 }
@@ -1894,8 +1894,8 @@ fn attributes_the_target_view_schema_no_longer_allows_are_errors() {
         panic!("a core basis: {:?}", finding.basis);
     };
     assert_eq!(
-        basis.before().expect("the source schema").file,
-        old.path().join("rng/search_view.rng")
+        *basis.before().expect("the source schema").file,
+        *old.path().join("rng/search_view.rng")
     );
 }
 
@@ -3886,7 +3886,7 @@ fn server_action_code_is_checked_as_records_of_its_model() {
     let lines: Vec<u32> = scan
         .issues
         .iter()
-        .filter(|issue| issue.at.file.as_path() == std::path::Path::new(MINE))
+        .filter(|issue| *issue.at.file == *std::path::Path::new(MINE))
         .map(|issue| issue.at.line.get())
         .collect();
     assert_eq!(lines, [8]);
