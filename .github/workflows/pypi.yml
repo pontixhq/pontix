@@ -1,0 +1,33 @@
+# Uploads the wheels of a GitHub release to PyPI once a maintainer publishes
+# the draft that release.yml made.
+name: PyPI
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/pontix
+    permissions:
+      contents: read
+      # PyPI knows this workflow by its identity: there is no token to keep.
+      id-token: write
+    steps:
+      - name: Download the wheels of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.whl' --dir dist
+      # A build that failed leaves the release without its wheel: stop before
+      # half of the platforms are public.
+      - name: Check that each platform of release.yml has its wheel
+        run: |
+          ls dist
+          test "$(find dist -name '*.whl' | wc -l)" -eq 5
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

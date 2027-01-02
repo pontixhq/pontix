@@ -107,7 +107,7 @@ jobs:
           fi
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
       # The same binary as a wheel, for `pip install pontix`. It only joins the
-      # draft: nothing here uploads to PyPI.
+      # draft: pypi.yml uploads it once the release is published.
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
