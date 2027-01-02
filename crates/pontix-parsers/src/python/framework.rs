@@ -107,8 +107,9 @@ pub struct Member {
     pub location: Location,
     /// Where core marks it deprecated.
     pub deprecated: Option<Location>,
-    /// Whether it is a method rather than a value.
-    pub function: bool,
+    /// Of a method, its parameters as [`pontix_core::MethodDef::params`]
+    /// gives them; `None` for a value.
+    pub params: Option<Vec<String>>,
 }
 
 /// Reads a framework file. `dotted` is its module name, such as
@@ -364,7 +365,7 @@ impl Reader<'_> {
                         name: def.name.as_str().to_string(),
                         location: self.source.location(def.name.start()),
                         deprecated: warned,
-                        function: true,
+                        params: Some(super::method::params(def)),
                     });
                 }
                 Stmt::Assign(assign) => {
@@ -386,7 +387,7 @@ impl Reader<'_> {
                                         name: slot,
                                         location: self.source.location(stmt.start()),
                                         deprecated: None,
-                                        function: false,
+                                        params: None,
                                     });
                                 }
                             }
@@ -394,7 +395,7 @@ impl Reader<'_> {
                                 name,
                                 location: self.source.location(stmt.start()),
                                 deprecated: same.clone(),
-                                function: false,
+                                params: None,
                             });
                         }
                     }
@@ -405,7 +406,7 @@ impl Reader<'_> {
                             name,
                             location: self.source.location(stmt.start()),
                             deprecated: None,
-                            function: false,
+                            params: None,
                         });
                     }
                 }

@@ -1,7 +1,8 @@
 //! The web client code of an installation: ES modules under `static/src`
 //! and the templates of its static XML files, read when a check asks for
 //! them. Pontix checks the web client against what a module imports or
-//! inherits, so only those files are ever read, each once.
+//! inherits, so only those files are ever read, each once, and those of `web`
+//! that call the server when a check asks how it is called.
 //!
 //! Every file is read through its module's folder: one that leads outside it
 //! through a symbolic link, or that is over [`MAX_FILE_SIZE`], is left
@@ -9,8 +10,8 @@
 //!
 //! [`MAX_FILE_SIZE`]: crate::MAX_FILE_SIZE
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -66,6 +67,8 @@ pub struct Assets<'a> {
     /// The modules whose static XML files write each `t-name`, found
     /// without parsing them, for a template its name does not place.
     named: RefCell<Option<HashMap<String, Vec<&'a str>>>>,
+    /// What [`Assets::web_passes`] answers from.
+    keywords: OnceCell<BTreeSet<(String, String)>>,
 }
 
 impl<'a> Assets<'a> {
@@ -80,6 +83,7 @@ impl<'a> Assets<'a> {
             files: RefCell::default(),
             templates: RefCell::default(),
             named: RefCell::default(),
+            keywords: OnceCell::new(),
         }
     }
 
@@ -201,6 +205,27 @@ impl<'a> Assets<'a> {
                 Some((path, file))
             })
             .collect()
+    }
+
+    /// Whether the `web` module's code calls a server method of this name
+    /// with this keyword, on any model: `name_search` with `domain` since
+    /// 19.0, which the search bar calls on the model of any relation.
+    pub fn web_passes(&self, method: &str, keyword: &str) -> bool {
+        let passed = self.keywords.get_or_init(|| {
+            let Some(web) = self.modules.get("web") else {
+                return BTreeSet::new();
+            };
+            let Ok(root) = Root::new(&web.path) else {
+                return BTreeSet::new();
+            };
+            static_files(web, "src", "js")
+                .iter()
+                .filter_map(|path| Some((path, root.read(path).ok()?)))
+                .filter(|(_, text)| text.contains("orm.call("))
+                .flat_map(|(path, text)| parse_js(path, &text).orm_keywords)
+                .collect()
+        });
+        passed.contains(&(method.to_string(), keyword.to_string()))
     }
 
     /// Every template of a module's static XML files, in path order.
@@ -377,7 +402,8 @@ mod tests {
         write(
             dir.path(),
             "web/static/src/views/form.js",
-            "import { views } from \"./index\";\nexport class Form {}",
+            "import { views } from \"./index\";\nexport class Form {}\n\
+             export const find = (orm, model, domain) => orm.call(model, \"name_search\", [], { domain });",
         );
         write(
             dir.path(),
@@ -467,5 +493,7 @@ mod tests {
         ));
         let web_module = installation.modules[0];
         assert_eq!(assets.module_js(web_module).len(), 3);
+        assert!(assets.web_passes("name_search", "domain"));
+        assert!(!assets.web_passes("name_search", "args"));
     }
 }

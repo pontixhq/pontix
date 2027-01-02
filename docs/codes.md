@@ -258,6 +258,23 @@ Match the target's signature and what you pass to `super()`.
 If you used the dropped parameter, get its value another way: from the record
 or from the context.
 
+Methods of `BaseModel` change too. In 19.0 `name_search` takes `domain`, not
+`args`, and the search bar passes it by that name, so renaming it only in the
+`super()` call is not enough. `_search` gets new keywords whenever Odoo reads
+a record: take what you do not use as `**kwargs`, and pass it on.
+
+```diff
+-    def name_search(self, name='', args=None, operator='ilike', limit=100):
+-        return super().name_search(name, args=args, operator=operator, limit=limit)
++    def name_search(self, name='', domain=None, operator='ilike', limit=100):
++        return super().name_search(name, domain=domain, operator=operator, limit=limit)
+
+-    def _search(self, domain, offset=0, limit=None, order=None):
+-        return super()._search(domain, offset, limit, order)
++    def _search(self, domain, offset=0, limit=None, order=None, **kwargs):
++        return super()._search(domain, offset, limit, order, **kwargs)
+```
+
 ## PTX-P403: Core changed what the method does
 
 Nothing fails, and that is the risk. Compare the method in both versions (the

@@ -4068,6 +4068,117 @@ fn owl_3_refuses_static_props_and_removed_directives() {
 }
 
 #[test]
+fn an_override_new_base_model_parameters_break_is_reported() {
+    use pontix_core::{PtxCode, Severity};
+
+    let base_model = |name_search: &str, search: &str| {
+        framework_of(&[
+            ("odoo/__init__.py", ""),
+            (
+                "odoo/orm/models.py",
+                &format!(
+                    "class BaseModel:\n    def name_search(self, name, {name_search}): pass\n    def _search(self, domain, {search}): pass\n    def default_get(self, {name_search}): pass\n"
+                ),
+            ),
+        ])
+    };
+    let (_old, old) = base_model("args", "order");
+    let (_new, new) = base_model("domain", "order, *, bypass_access=False");
+    let (mut source, mut target) = (source(), target());
+    source.framework = old;
+    target.framework = new;
+    let method = |name: &str, params: &[&str], line: u32| MethodDef {
+        calls_super: true,
+        ..method("custom_sale/names.py", name, params, 1, line)
+    };
+    let own = model(
+        "custom_sale/names.py",
+        "custom.names",
+        Inherit::Absent,
+        vec![],
+        vec![
+            MethodDef {
+                super_keywords: vec!["args".to_string()],
+                ..method("name_search", &["name", "args"], 10)
+            },
+            method("_search", &["domain", "order"], 11),
+            // Renamed too, but nothing passes it by keyword.
+            method("default_get", &["args"], 12),
+        ],
+    );
+    let takes_any = model(
+        "custom_sale/names.py",
+        "custom.any",
+        Inherit::Absent,
+        vec![],
+        vec![method("_search", &["domain", "**kwargs"], 20)],
+    );
+    for addons in [&mut source, &mut target] {
+        let custom = addons
+            .modules
+            .iter_mut()
+            .find(|module| module.name.as_str() == "custom_sale")
+            .expect("the custom module");
+        custom.models.extend([own.clone(), takes_any.clone()]);
+        // On a core model that does not override it, too. It lacks `order` in
+        // both versions, which the upgrade does not change.
+        custom.models[0]
+            .methods
+            .push(method("_search", &["domain"], 30));
+    }
+    // What core passes by keyword.
+    target.modules[1].models[0].methods[0].keyword_calls = [
+        ("name_search", "domain"),
+        ("_search", "bypass_access"),
+        ("_search", "order"),
+    ]
+    .map(|(called, keyword)| (called.to_string(), keyword.to_string()))
+    .to_vec();
+    let mut found: Vec<_> = report(&scan(
+        &source,
+        &target,
+        &[ModuleName::new("custom_sale")],
+        &[],
+    ))
+    .findings
+    .into_iter()
+    // The fixture's own change of a core method is another test's.
+    .filter(|finding| finding.code == PtxCode::P402 && !finding.subject.ends_with("action_confirm"))
+    .map(|finding| {
+        assert_eq!(finding.severity, Severity::Error);
+        let (_, what) = finding.message.split_once("): ").expect("what breaks");
+        (finding.subject, what.to_string())
+    })
+    .collect();
+    found.sort();
+    let new_keyword = |name: &str| {
+        format!(
+            "19.0 core calls it with {name} by keyword, which the override does not take: TypeError."
+        )
+    };
+    assert_eq!(
+        found,
+        [
+            (
+                "custom.names._search".to_string(),
+                new_keyword("bypass_access")
+            ),
+            (
+                "custom.names.name_search".to_string(),
+                format!(
+                    "super() is passed args by keyword and raises TypeError; {}",
+                    new_keyword("domain")
+                )
+            ),
+            (
+                "sale.order._search".to_string(),
+                new_keyword("bypass_access")
+            ),
+        ]
+    );
+}
+
+#[test]
 fn base_model_names_the_target_no_longer_reads_are_reported() {
     let (_old, old) = framework_of(&[
         ("odoo/__init__.py", ""),

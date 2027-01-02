@@ -31,8 +31,9 @@ pub struct Framework {
     modules: BTreeMap<String, Package>,
     /// Members of `BaseModel`: every model has them.
     base_model: BTreeMap<String, Api>,
-    /// Those of them that are methods; the others are values.
-    base_model_methods: BTreeSet<String>,
+    /// Those of them that are methods, with their parameters; the others are
+    /// values.
+    base_model_methods: BTreeMap<String, Vec<String>>,
     /// The field classes by name: `Field` and its subclasses, in
     /// `odoo.fields`, or in `odoo.orm.fields*` since 19.0.
     fields: BTreeMap<String, FrameworkClass>,
@@ -258,9 +259,10 @@ impl Framework {
         false
     }
 
-    /// Whether `BaseModel` defines the name as a method.
-    pub fn base_model_method(&self, name: &str) -> bool {
-        self.base_model_methods.contains(name)
+    /// The parameters of a method `BaseModel` defines, and `None` for a
+    /// name it defines as a value or not at all.
+    pub fn base_model_method(&self, name: &str) -> Option<&[String]> {
+        self.base_model_methods.get(name).map(Vec::as_slice)
     }
 
     /// Whether the field class of a type (`Many2one`) knows a parameter:
@@ -413,8 +415,7 @@ pub fn framework(core: &Path) -> Framework {
         out.base_model_methods = class
             .members
             .iter()
-            .filter(|member| member.function)
-            .map(|member| member.name.clone())
+            .filter_map(|member| Some((member.name.clone(), member.params.clone()?)))
             .collect();
         out.base_model = class
             .members

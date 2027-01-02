@@ -161,6 +161,7 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
     let mut orm = Orm {
         at: &at,
         found: Vec::new(),
+        keywords: Vec::new(),
     };
     orm.visit_program(&parsed.program);
     JsFile {
@@ -171,6 +172,7 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
         foreign_statics,
         patches,
         orm_refs: orm.found,
+        orm_keywords: orm.keywords,
         parsed: true,
     }
 }
@@ -182,6 +184,7 @@ pub fn parse_js(file: &Path, text: &str) -> JsFile {
 struct Orm<'r> {
     at: &'r dyn Fn(Span) -> Location,
     found: Vec<CodeRef>,
+    keywords: Vec<(String, String)>,
 }
 
 impl<'a> Visit<'a> for Orm<'_> {
@@ -203,6 +206,14 @@ impl Orm<'_> {
         let args: Vec<Option<&Expression>> =
             call.arguments.iter().map(Argument::as_expression).collect();
         let arg = |index: usize| args.get(index).copied().flatten();
+        if method == "call"
+            && let Some((called, _)) = arg(1).and_then(string)
+            && let Some(keywords) = arg(3)
+        {
+            let keywords = value_keys(keywords).into_iter();
+            self.keywords
+                .extend(keywords.map(|(keyword, _)| (called.clone(), keyword)));
+        }
         let Some((model, model_span)) = arg(0).and_then(string) else {
             return;
         };

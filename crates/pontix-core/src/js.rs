@@ -29,6 +29,10 @@ pub struct JsFile {
     /// `orm.call("res.partner", "method")`, `orm.searchRead(model, domain,
     /// ["name"])` and the like, in source order.
     pub orm_refs: Vec<CodeRef>,
+    /// The server methods it calls with keywords, and those keywords, on
+    /// any model: `orm.call(relation, "name_search", [], { domain })` gives
+    /// `("name_search", "domain")`.
+    pub orm_keywords: Vec<(String, String)>,
     /// False when the file does not parse: nothing else in it is read.
     pub parsed: bool,
 }

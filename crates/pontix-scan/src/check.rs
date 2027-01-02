@@ -121,6 +121,12 @@ impl<'i, 'a> Side<'i, 'a> {
 }
 
 impl Side<'_, '_> {
+    /// Whether core Python or the web client calls a method of this name
+    /// with this keyword.
+    fn calls_with(&self, method: &str, keyword: &str) -> bool {
+        self.keyword_calls.contains(&(method, keyword)) || self.assets.web_passes(method, keyword)
+    }
+
     /// Whether a module in scope defines the model.
     fn defines(&self, model: &ModelName, scope: Scope<'_>) -> bool {
         self.definers
@@ -1821,10 +1827,10 @@ impl Checker<'_, '_, '_, '_> {
             .iter()
             .filter(|method| method.name.starts_with('_') && !method.name.starts_with("__"))
             .filter(|method| {
-                method.calls_super || !source.framework.base_model_method(&method.name)
+                method.calls_super || source.framework.base_model_method(&method.name).is_none()
             })
             .map(|method| {
-                let overrides = source.framework.base_model_method(&method.name);
+                let overrides = source.framework.base_model_method(&method.name).is_some();
                 (&method.name, &method.location, overrides)
             });
         let names = def
@@ -1884,6 +1890,51 @@ impl Checker<'_, '_, '_, '_> {
         }
     }
 
+    /// A method the class defines whose `super()` is `BaseModel`'s in the
+    /// target, given the one it extends in the source. Those change in every
+    /// version: only what breaks the override is said.
+    fn overridden_base_model(
+        &mut self,
+        model: &ModelName,
+        method: &MethodDef,
+        before: (Location, &[String]),
+    ) {
+        let (source, target) = (&self.versions.source, &self.versions.target);
+        // That the core model itself is gone is said once, where it is extended.
+        if source.core.contains_key(model) && !target.core.contains_key(model) {
+            return;
+        }
+        let framework = &target.framework;
+        let (Some(api), Some(to)) = (
+            framework.base_model(&method.name),
+            framework.base_model_method(&method.name),
+        ) else {
+            return;
+        };
+        let (at, from) = before;
+        let (passed_gone, mut called_missing) = broken_params(method, to, target);
+        // One the source has too was missing before the upgrade.
+        called_missing.retain(|param| !from.contains(param));
+        if passed_gone.is_empty() && called_missing.is_empty() {
+            return;
+        }
+        let evidence = Evidence {
+            before: Some(at),
+            after: Some(api.location.clone()),
+            rule: None,
+        };
+        let problem = Problem::OverriddenMethodParams {
+            model: model.clone(),
+            method: method.name.clone(),
+            from: from.to_vec(),
+            to: to.to_vec(),
+            passed_gone,
+            called_missing,
+            body_changed: None,
+        };
+        self.push(&method.location, problem, Since::Upgrade, evidence);
+    }
+
     /// A method the class defines that core defines on the model, or on a
     /// model it inherits from.
     fn overridden(&mut self, model: &ModelName, method: &MethodDef) {
@@ -1892,20 +1943,27 @@ impl Checker<'_, '_, '_, '_> {
         // A model of the module's own overrides what the core models it
         // inherits have.
         let own_model = !source.core.contains_key(model);
-        let model = if !own_model {
-            model
+        let core_model = if !own_model {
+            Some(model)
         } else {
-            let Some(parent) = source.models.get(model).and_then(|view| {
+            source.models.get(model).and_then(|view| {
                 view.parents.iter().find(|parent| {
                     find_method_in(&source.core, parent, &method.name, from).is_some()
                 })
-            }) else {
-                return;
-            };
-            parent
+            })
         };
-        let Some((before, first_before)) = find_method_in(&source.core, model, &method.name, from)
-        else {
+        let Some((model, (before, first_before))) = core_model.and_then(|core_model| {
+            let found = find_method_in(&source.core, core_model, &method.name, from)?;
+            Some((core_model, found))
+        }) else {
+            // No core model defines it: `BaseModel` may.
+            let framework = &source.framework;
+            if let (Some(api), Some(params)) = (
+                framework.base_model(&method.name),
+                framework.base_model_method(&method.name),
+            ) {
+                self.overridden_base_model(model, method, (api.location.clone(), params));
+            }
             return;
         };
         // What every model inherits, such as `create` from a mixin or
@@ -1918,8 +1976,9 @@ impl Checker<'_, '_, '_, '_> {
         }
         let Some((after, first_after)) = find_method_in(&target.core, model, &method.name, to)
         else {
-            // `super()` reaches `BaseModel`'s.
             if target.framework.base_model(&method.name).is_some() {
+                let before = (first_before.location.clone(), &first_before.params[..]);
+                self.overridden_base_model(model, method, before);
                 return;
             }
             self.push(
@@ -1949,28 +2008,8 @@ impl Checker<'_, '_, '_, '_> {
         let mut renamed_params = None;
         let mut broken = false;
         if first_before.params != first_after.params {
-            let takes_any = first_after
-                .params
-                .iter()
-                .any(|param| param.starts_with("**"));
-            let passed_gone = method
-                .super_keywords
-                .iter()
-                .filter(|keyword| !takes_any && !first_after.params.contains(keyword))
-                .cloned()
-                .collect::<Vec<_>>();
-            let override_takes_any = method.params.iter().any(|param| param.starts_with("**"));
-            let target_calls = &self.versions.target.keyword_calls;
-            let called_missing = first_after
-                .params
-                .iter()
-                .filter(|param| {
-                    !override_takes_any
-                        && !method.params.contains(param)
-                        && target_calls.contains(&(method.name.as_str(), param.as_str()))
-                })
-                .cloned()
-                .collect::<Vec<_>>();
+            let (passed_gone, called_missing) =
+                broken_params(method, &first_after.params, &self.versions.target);
             let breaks = !passed_gone.is_empty() || !called_missing.is_empty();
             if !breaks
                 && (generic
@@ -2132,6 +2171,33 @@ fn find_method_through<'v, 'a>(
         pending.extend(view.parents.iter().rev().cloned());
     }
     None
+}
+
+/// What the parameters of the method an override extends break in it: those
+/// it passes to `super()` by keyword that are gone, and those core passes by
+/// keyword that the override does not take.
+fn broken_params(
+    method: &MethodDef,
+    after: &[String],
+    target: &Side<'_, '_>,
+) -> (Vec<String>, Vec<String>) {
+    let takes_any = |params: &[String]| params.iter().any(|param| param.starts_with("**"));
+    let passed_gone = method
+        .super_keywords
+        .iter()
+        .filter(|keyword| !takes_any(after) && !after.contains(keyword))
+        .cloned()
+        .collect();
+    let called_missing = after
+        .iter()
+        .filter(|param| {
+            !takes_any(&method.params)
+                && !method.params.contains(param)
+                && target.calls_with(&method.name, param)
+        })
+        .cloned()
+        .collect();
+    (passed_gone, called_missing)
 }
 
 /// The next model to look in, `base` last: Odoo makes every other model
